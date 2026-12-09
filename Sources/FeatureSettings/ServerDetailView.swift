@@ -198,6 +198,8 @@ struct ServerDetailView: View {
             return "Each Silo connection uses the household profile selected during pairing. Its library access and watch history stay on Silo."
         case .subsonic:
             return "Music access and favorites belong to your server account."
+        case .guangya:
+            return "光鸭登录会话保存在本机。"
         case .iptv:
             return "Your provider supplies channels, movies, and series. Watch history stays separate for each Plozz profile on this device."
         case .mediaShare:

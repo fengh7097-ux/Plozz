@@ -1,0 +1,233 @@
+import CoreModels
+import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+
+/// File IDs stay opaque. A download ticket is resolved at load time from the
+/// active account, just like other provider-owned HTTP locators.
+public final class GuangyaProvider: MediaProvider, ProviderHTTPResourceResolving {
+    public static let rootID = "guangya-root"
+    public let kind: ProviderKind = .guangya
+    public let session: UserSession
+
+    private let accountID: String
+    private let revision: CredentialRevision
+    private let client: GuangyaClient
+    private let lock = NSLock()
+    private var listedItems: [String: MediaItem] = [:]
+    private static let resource = "/userres/v1/get_res_download_url"
+    private static let videoExtensions: Set<String> = [
+        "mkv", "mp4", "mov", "m4v", "ts", "m2ts", "mts", "webm", "avi", "mpeg", "mpg", "flv", "wmv", "vob", "3gp",
+    ]
+
+    public init(context: ProviderResolutionContext, credentials: any RotatingCredentialStoring) {
+        var session = context.session
+        session.accessToken = ""
+        self.session = session
+        accountID = context.accountID
+        revision = context.credentialRevision
+        client = GuangyaClient(
+            deviceID: session.deviceID,
+            storage: StoredGrant(accountID: context.accountID, revision: context.credentialRevision, credentials: credentials),
+            transport: GuangyaAPITransport.shared
+        )
+    }
+
+    public var rootLibrary: MediaLibrary {
+        MediaLibrary(id: Self.rootID, title: kind.displayName, kind: .folder, sourceAccountID: accountID)
+    }
+
+    public func libraries() async throws -> [MediaLibrary] { [rootLibrary] }
+    public func continueWatching(limit: Int) async throws -> [MediaItem] { [] }
+    public func latest(limit: Int) async throws -> [MediaItem] { [] }
+    public func search(query: String, limit: Int) async throws -> [MediaItem] { [] }
+    public func imageURL(itemID: String, kind: ImageKind, maxWidth: Int?) -> URL? { nil }
+    public func reportPlayback(_ progress: PlaybackProgress, event: PlaybackEvent) async throws {}
+
+    public func folder(_ id: String, page: Int) async throws -> (items: [MediaItem], hasMore: Bool) {
+        let parentID = id == Self.rootID ? "" : id
+        let response = try await request { try await client.list(parent: parentID, page: page) }
+        let rows = response.files.map { file in
+            let ext = (file.name as NSString).pathExtension.lowercased()
+            let kind: MediaItemKind = file.isDirectory ? .folder : (Self.videoExtensions.contains(ext) ? .movie : .unknown)
+            return MediaItem(
+                id: file.id, title: file.name, kind: kind, isPersonalVideo: kind == .movie,
+                allowsTitleBasedMetadataMatching: false, sourceAccountID: accountID
+            )
+        }
+        lock.withLock { for item in rows { listedItems[item.id] = item } }
+        return (rows, response.hasMore)
+    }
+
+    public func item(id: String) async throws -> MediaItem {
+        guard let item = lock.withLock({ listedItems[id] }) else { throw AppError.notFound }
+        return item
+    }
+
+    public func children(of itemID: String) async throws -> [MediaItem] {
+        try await folder(itemID, page: 0).items
+    }
+
+    public func items(in containerID: String, kind: MediaItemKind, page request: PageRequest) async throws -> MediaPage {
+        guard request.startIndex >= 0, request.limit > 0 else { throw AppError.invalidResponse }
+        // The cloud API uses fixed 100-item pages. Keep raw positions even when
+        // an entry has no playable video so it can't shift the next page.
+        var index = request.startIndex / 100
+        var offset = request.startIndex % 100
+        var items: [MediaItem] = []
+        var total = request.startIndex
+        repeat {
+            let page = try await folder(containerID, page: index)
+            total = index * 100 + page.items.count + (page.hasMore ? 1 : 0)
+            items.append(contentsOf: page.items.dropFirst(offset).prefix(request.limit - items.count))
+            guard page.hasMore, page.items.count == 100 else { break }
+            index += 1
+            offset = 0
+        } while items.count < request.limit
+        return MediaPage(items: items, startIndex: request.startIndex, totalCount: total)
+    }
+
+    public func playbackInfo(for itemID: String) async throws -> PlaybackRequest {
+        let item = try await item(id: itemID)
+        guard item.kind == .movie else { throw AppError.notFound }
+        let resource = try AuthenticatedHTTPResource(pathBase: .serverRoot, path: Self.resource)
+        let locator = try AuthenticatedHTTPPlaybackLocator(
+            provider: kind, accountID: accountID, credentialRevision: revision,
+            itemID: item.id, deliveryMode: .directFile,
+            formatHint: MediaFormatHint(container: (item.title as NSString).pathExtension.lowercased()),
+            resource: resource
+        )
+        var playback = PlaybackRequest(item: item, playbackSource: .authenticatedHTTP(locator),
+                                       sourceProvider: kind, serverName: session.server.name, sourceFileName: item.title)
+        playback.suppressOrdinaryWatchReporting = true
+        return playback
+    }
+
+    public func resolveHTTPResource(_ locator: AuthenticatedHTTPPlaybackLocator) async throws -> URL {
+        // URL-only consumers do not have a place to forward ticket headers.
+        throw AppError.invalidResponse
+    }
+
+    public func resolveHTTPPlayback(_ locator: AuthenticatedHTTPPlaybackLocator) async throws -> ResolvedHTTPPlayback {
+        guard locator.provider == kind, locator.accountID == accountID, locator.credentialRevision == revision,
+              locator.purpose == .mediaStream, locator.resource.path == Self.resource,
+              try await item(id: locator.itemID).kind == .movie else { throw AppError.unauthorized }
+        let ticket = try await request { try await client.download(fileID: locator.itemID) }
+        return ResolvedHTTPPlayback(url: ticket.url, headers: ticket.headers)
+    }
+
+    private func request<T: Sendable>(_ operation: () async throws -> T) async throws -> T {
+        do { return try await operation() }
+        catch let error as ProbeError { throw AppError.unknown(error.localizedDescription) }
+    }
+}
+
+// Immutable provider identity. Only the file-ID cache is mutable, under its lock.
+extension GuangyaProvider: @unchecked Sendable {}
+
+/// DVProbe's device-code flow with an in-memory grant until the normal Plozz
+/// AccountStore registration commits the approved sign-in.
+public final class GuangyaDeviceSignIn: Sendable {
+    public let client: GuangyaClient
+    private let staged: StagedGrant
+    private let deviceID: String
+
+    public init(deviceID: String) {
+        self.deviceID = deviceID
+        let staged = StagedGrant()
+        self.staged = staged
+        client = GuangyaClient(deviceID: deviceID, storage: staged, transport: GuangyaAPITransport.shared)
+    }
+
+    public func approvedSession() throws -> UserSession {
+        guard let grant = try staged.load() else { throw AppError.unauthorized }
+        let server = MediaServer(
+            id: "guangyapan", name: ProviderKind.guangya.displayName,
+            baseURL: URL(string: "https://api.guangyapan.com")!, provider: .guangya
+        )
+        return UserSession(server: server, userID: grant.subject, userName: server.name,
+                           deviceID: deviceID, accessToken: try encodeGrant(grant))
+    }
+}
+
+private func encodeGrant(_ grant: TokenGrant) throws -> String {
+    String(decoding: try JSONEncoder().encode(grant), as: UTF8.self)
+}
+
+private final class StagedGrant: SessionStorage, @unchecked Sendable {
+    private let lock = NSLock()
+    private var grant: TokenGrant?
+    func load() throws -> TokenGrant? { lock.withLock { grant } }
+    func save(_ grant: TokenGrant) throws { lock.withLock { self.grant = grant } }
+    func clear() throws { lock.withLock { grant = nil } }
+}
+
+private final class StoredGrant: SessionStorage, @unchecked Sendable {
+    private let accountID: String
+    private let revision: CredentialRevision
+    private let credentials: any RotatingCredentialStoring
+    private let lock = NSLock()
+    private var stored: String?
+
+    init(accountID: String, revision: CredentialRevision, credentials: any RotatingCredentialStoring) {
+        self.accountID = accountID
+        self.revision = revision
+        self.credentials = credentials
+    }
+
+    func load() throws -> TokenGrant? {
+        try lock.withLock {
+            let raw = try credentials.credential(accountID: accountID, revision: revision)
+            let grant = try JSONDecoder().decode(TokenGrant.self, from: Data(raw.utf8))
+            stored = raw
+            return grant
+        }
+    }
+
+    func save(_ grant: TokenGrant) throws {
+        try lock.withLock {
+            guard let stored else { throw AppError.unauthorized }
+            let replacement = try encodeGrant(grant)
+            try credentials.rotateCredential(accountID: accountID, revision: revision,
+                                             expected: stored, replacement: replacement)
+            self.stored = replacement
+        }
+    }
+
+    // The AccountStore owns removal and invalidates the credential revision.
+    func clear() throws { throw AppError.unauthorized }
+}
+
+private final class GuangyaAPITransport: HTTPTransport, Sendable {
+    static let shared = GuangyaAPITransport()
+    private let session: URLSession
+
+    private init() {
+        let config = URLSessionConfiguration.ephemeral
+        config.httpCookieStorage = nil
+        config.httpShouldSetCookies = false
+        config.urlCache = nil
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        config.timeoutIntervalForRequest = 30
+        config.timeoutIntervalForResource = 45
+        session = URLSession(configuration: config, delegate: SameOriginRedirects(), delegateQueue: nil)
+    }
+
+    func send(_ request: URLRequest) async throws -> (Data, Int) {
+        let (data, response) = try await session.data(for: request)
+        guard let response = response as? HTTPURLResponse, data.count <= 8 * 1024 * 1024 else {
+            throw URLError(.badServerResponse)
+        }
+        return (data, response.statusCode)
+    }
+
+    private final class SameOriginRedirects: NSObject, URLSessionTaskDelegate, Sendable {
+        func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                        newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+            guard request.url?.scheme == "https", request.url?.host == task.originalRequest?.url?.host,
+                  request.url?.port == task.originalRequest?.url?.port else { completionHandler(nil); return }
+            completionHandler(request)
+        }
+    }
+}

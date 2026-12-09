@@ -50,6 +50,13 @@ public final class ManagedAuthenticatedHTTPResolver: AuthenticatedHTTPResourceRe
     }
 
     public func resolve(_ locator: AuthenticatedHTTPPlaybackLocator) async throws -> URL {
+        guard locator.provider != .guangya else {
+            throw MediaTransportError.unsupportedCapability("playback-only Guangya resource")
+        }
+        return try await resolveForPlayback(locator).url
+    }
+
+    public func resolveForPlayback(_ locator: AuthenticatedHTTPPlaybackLocator) async throws -> ResolvedHTTPPlayback {
         guard let contextProvider else {
             throw MediaTransportError.unsupportedCapability(
                 "authenticated HTTP resolver"
@@ -93,11 +100,11 @@ public final class ManagedAuthenticatedHTTPResolver: AuthenticatedHTTPResourceRe
             URLQueryItem(name: $0.name, value: $0.value)
         }
         switch locator.provider {
-        case .silo, .iptv, .subsonic:
+        case .silo, .iptv, .subsonic, .guangya:
             guard let resolver = context.resourceResolver else {
                 throw MediaTransportError.authentication(reason: "inactive provider playback grant")
             }
-            let url = try await resolver.resolveHTTPResource(locator)
+            let resource = try await resolver.resolveHTTPPlayback(locator)
             try Task.checkCancellation()
             let latest = try contextProvider(locator)
             guard latest.provider == context.provider, latest.accountID == context.accountID,
@@ -105,7 +112,7 @@ public final class ManagedAuthenticatedHTTPResolver: AuthenticatedHTTPResourceRe
                   latest.connectionScopeKey == context.connectionScopeKey else {
                 throw MediaTransportError.authentication(reason: "provider playback identity changed")
             }
-            return url
+            return resource
         case .jellyfin, .emby:
             // Jellyfin disables legacy api_key authentication by default.
             // Emby retains its existing query-token contract.
@@ -138,6 +145,6 @@ public final class ManagedAuthenticatedHTTPResolver: AuthenticatedHTTPResourceRe
                 reason: "invalid authenticated HTTP resource"
             )
         }
-        return url
+        return ResolvedHTTPPlayback(url: url)
     }
 }

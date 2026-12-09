@@ -463,9 +463,27 @@ public struct AuthenticatedHTTPPlaybackLocator: Hashable, Sendable {
     }
 }
 
+/// Short-lived request details owned by the playback session.
+public struct ResolvedHTTPPlayback: Sendable {
+    public let url: URL
+    public let headers: [String: String]
+
+    public init(url: URL, headers: [String: String] = [:]) {
+        self.url = url
+        self.headers = headers
+    }
+}
+
 @MainActor
 public protocol AuthenticatedHTTPResourceResolving: Sendable {
     func resolve(_ locator: AuthenticatedHTTPPlaybackLocator) async throws -> URL
+    func resolveForPlayback(_ locator: AuthenticatedHTTPPlaybackLocator) async throws -> ResolvedHTTPPlayback
+}
+
+public extension AuthenticatedHTTPResourceResolving {
+    func resolveForPlayback(_ locator: AuthenticatedHTTPPlaybackLocator) async throws -> ResolvedHTTPPlayback {
+        try await ResolvedHTTPPlayback(url: resolve(locator))
+    }
 }
 
 /// Optional provider capability for managed servers whose reachable origin can

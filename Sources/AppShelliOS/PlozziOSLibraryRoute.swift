@@ -3,6 +3,7 @@ import SwiftUI
 import CoreModels
 import CoreUI
 import FeatureHomeCore
+import ProviderGuangya
 
 /// A pushed library grid, addressed by value rather than by an eagerly-built view.
 ///
@@ -94,7 +95,9 @@ struct PlozziOSLibraryDestinationView: View {
     }
 
     var body: some View {
-        if let provider {
+        if let guangya = provider as? GuangyaProvider {
+            GuangyaFolderView(appModel: appModel, provider: guangya, route: route, title: title)
+        } else if let provider {
             PlozziOSLibraryGridView(
                 viewModel: LibraryBrowseViewModel(
                     provider: provider,

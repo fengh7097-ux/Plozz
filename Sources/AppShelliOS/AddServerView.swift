@@ -98,7 +98,13 @@ struct AddServerView: View {
     @ViewBuilder
     private func connectionContent(for provider: ProviderKind) -> some View {
         Group {
-            if provider == .subsonic {
+            if provider == .guangya {
+                GuangyaSignInView(deviceID: appModel.deviceID) { session in
+                    guard appModel.permitsSourceSetup(generation: initialGeneration) else { throw CancellationError() }
+                    guard appModel.persist([session]) else { throw AppError.invalidResponse }
+                    dismiss()
+                }
+            } else if provider == .subsonic {
                 SubsonicSignInView(
                     deviceID: appModel.deviceID, address: address, showsCancelButton: false,
                     onAuthenticated: {

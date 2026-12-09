@@ -2,6 +2,7 @@
 import AniListService
 import AppRuntime
 import CoreModels
+import ProviderGuangya
 import CoreNetworking
 import CoreSecureStore
 import CoreUI
@@ -879,6 +880,11 @@ final class PlozziOSAppModel {
         let registry = ManagedProviderRegistry.make(
             siloCredentials: accountStore as? any RotatingCredentialStoring, durableStore: durableLocalStateStore
         )
+        if let credentials = accountStore as? any RotatingCredentialStoring {
+            registry.register(.guangya) { context in
+                GuangyaProvider(context: context, credentials: credentials)
+            }
+        }
         mediaShareRuntime.registerProvider(
             into: registry,
             durableLocalStateStore: durableLocalStateStore

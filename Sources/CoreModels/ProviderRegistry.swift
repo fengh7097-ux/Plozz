@@ -54,8 +54,9 @@ public struct ProviderResolutionContext: Equatable, Sendable {
         guard lhs.accountID == rhs.accountID,
               lhs.credentialRevision == rhs.credentialRevision,
               lhs.localMediaContext == rhs.localMediaContext else { return false }
-        if lhs.session.server.provider == .silo, rhs.session.server.provider == .silo {
-            // Silo resolves rotating bearer material through the credential store.
+        if lhs.session.server.provider == rhs.session.server.provider,
+           lhs.session.server.provider.usesRotatingCredentials {
+            // Rotating providers resolve bearer material through the credential store.
             // The random revision still fences a different login, not a refresh.
             var left = lhs.session
             var right = rhs.session

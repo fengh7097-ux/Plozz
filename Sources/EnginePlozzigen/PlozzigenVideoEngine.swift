@@ -909,7 +909,9 @@ public final class PlozzigenVideoEngine: VideoEngine, LiveChannelEngine {
                             "authenticated HTTP resolver"
                         )
                     }
-                    resolvedURL = try await authenticatedHTTPResolver.resolve(locator)
+                    let resource = try await authenticatedHTTPResolver.resolveForPlayback(locator)
+                    resolvedURL = resource.url
+                    options.httpHeaders.merge(resource.headers) { _, source in source }
                 } else {
                     resolvedURL = request.streamURL
                         ?? source?.publicURL
@@ -1337,11 +1339,16 @@ public final class PlozzigenVideoEngine: VideoEngine, LiveChannelEngine {
         options.generatesBackgroundScrubPreviews = false
         options.objectAudioRendering = .off
         options.readsContainerAttachmentsAtOpen = true
-        options.preferDualLayerDolbyVision = false
+        #if os(iOS)
+        let reconstructsFEL = AEEngine.OptionalComponent.dualLayerDolbyVision.isBuiltIn
+        #else
+        let reconstructsFEL = false
+        #endif
+        options.preferDualLayerDolbyVision = reconstructsFEL
         let convertsFEL = dolbyVisionFELConversion && AppReleaseChannel.current.isBeta
             && AEEngine.OptionalComponent.dolbyVisionFelCurves.isBuiltIn
         options.foldsDolbyVisionFEL = convertsFEL
-        options.dolbyVisionHandling = convertsFEL ? .profile7KnownLayers : .profile7MELOnly
+        options.dolbyVisionHandling = reconstructsFEL ? .automatic : (convertsFEL ? .profile7KnownLayers : .profile7MELOnly)
         applyVideoUpscaling(videoUpscaling, to: &options)
         // Aether uses approximately four-second segments and clamps the maximum
         // to 2,700, retaining its free-space budget and producer backpressure.

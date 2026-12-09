@@ -668,7 +668,7 @@ public final class AccountStore: AccountPersisting, RotatingCredentialStoring, @
         lock.lock()
         defer { lock.unlock() }
         guard let account = try persistedAccountsLockedThrowing().first(where: { $0.id == accountID }),
-              account.server.provider == .silo, account.credentialRevision == revision,
+              account.server.provider.usesRotatingCredentials, account.credentialRevision == revision,
               let token = try secureStore.readString(for: tokenKey(accountID)) else {
             throw AppError.unauthorized
         }
@@ -683,7 +683,7 @@ public final class AccountStore: AccountPersisting, RotatingCredentialStoring, @
         lock.lock()
         defer { lock.unlock() }
         guard let account = try persistedAccountsLockedThrowing().first(where: { $0.id == accountID }),
-              account.server.provider == .silo, account.credentialRevision == revision,
+              account.server.provider.usesRotatingCredentials, account.credentialRevision == revision,
               try secureStore.readString(for: tokenKey(accountID)) == expected else {
             throw AppError.unauthorized
         }

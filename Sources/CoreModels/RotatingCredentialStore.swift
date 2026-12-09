@@ -18,4 +18,11 @@ public protocol ServerProfilePINVerifying: Sendable {
 /// locators rather than persisting the server's signed media URLs.
 public protocol ProviderHTTPResourceResolving: Sendable {
     func resolveHTTPResource(_ locator: AuthenticatedHTTPPlaybackLocator) async throws -> URL
+    func resolveHTTPPlayback(_ locator: AuthenticatedHTTPPlaybackLocator) async throws -> ResolvedHTTPPlayback
+}
+
+public extension ProviderHTTPResourceResolving {
+    func resolveHTTPPlayback(_ locator: AuthenticatedHTTPPlaybackLocator) async throws -> ResolvedHTTPPlayback {
+        try await ResolvedHTTPPlayback(url: resolveHTTPResource(locator))
+    }
 }

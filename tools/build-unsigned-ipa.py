@@ -93,7 +93,7 @@ def snapshot(root, destination, paths):
     return digest.hexdigest()
 
 
-def build_environment(parent, source, build_number):
+def build_environment(parent, source, build_number, platform="tvos"):
     allowed = {"PATH", "HOME", "USER", "LOGNAME", "TMPDIR", "DEVELOPER_DIR", "LANG", "LC_ALL"}
     env = {key: value for key, value in parent.items()
            if key in allowed or key.startswith("APPLE_BUILD_LEASE_")}
@@ -102,7 +102,7 @@ def build_environment(parent, source, build_number):
         "XDG_CONFIG_HOME": str(source / ".empty-config"),
         "PLOZZ_BUILD_NUMBER": build_number,
         "PLOZZ_ID_SUFFIX": ".selfbuild",
-        "PLOZZ_NAME_SUFFIX": " Self-build",
+        "PLOZZ_NAME_SUFFIX": "" if platform == "ios" else " Self-build",
         "PLOZZ_PAIRING_SERVICE_TYPE": "_plozz-self._tcp",
         "PLOZZ_URL_SCHEME": "plozz-selfbuild",
         "PLOZZ_TV_APP_ENTITLEMENTS": "App/Resources/Plozz.branded.entitlements",
@@ -129,6 +129,8 @@ def verify_info(info, platform, *, extension=False, app_version=None):
         raise ValueError("Unexpected self-build bundle identity")
     if info.get("CFBundleSupportedPlatforms") != [PLATFORMS[platform][2]]:
         raise ValueError("IPA must contain the selected device platform")
+    if platform == "ios" and info.get("CFBundleDisplayName") != "Plozz":
+        raise ValueError("The iOS self-build must retain the Plozz display name")
     for key in EMPTY_INFO_KEYS:
         if info.get(key, "") != "":
             raise ValueError(f"Unsigned build contains unexpected configuration: {key}")
@@ -247,7 +249,7 @@ def build(platform, root, env, fds):
     revision = run(["git", "rev-parse", "HEAD"], cwd=root).strip()
     dirty = bool(run(["git", "status", "--porcelain"], cwd=root).strip())
     build_number = run(["git", "rev-list", "--count", "HEAD"], cwd=root).strip()
-    env = build_environment(env, source, build_number)
+    env = build_environment(env, source, build_number, platform)
     xcode = run(["xcodebuild", "-version"])
     match = re.search(r"^Xcode (\d+)", xcode)
     if not match or int(match[1]) < 27:

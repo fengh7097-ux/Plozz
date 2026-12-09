@@ -16,6 +16,7 @@ public enum ProviderKind: String, Codable, Sendable, CaseIterable {
     /// relying on a managed media server. It cannot request server transcoding.
     case mediaShare
     case subsonic
+    case guangya
 
     public var displayName: String {  // l10n:content — brand/format name (Jellyfin/Emby/Plex), never translated; "Media Share" is grouped in for a uniform type
         switch self {
@@ -26,6 +27,7 @@ public enum ProviderKind: String, Codable, Sendable, CaseIterable {
         case .subsonic: return "Navidrome (Subsonic)"
         case .iptv: return "IPTV"
         case .mediaShare: return "Media Share"
+        case .guangya: return "光鸭云盘"
         }
     }
 
@@ -44,7 +46,7 @@ public enum ProviderKind: String, Codable, Sendable, CaseIterable {
     public var metadataRichnessRank: Int {
         switch self {
         case .jellyfin, .emby, .plex, .silo, .subsonic: return 1
-        case .mediaShare, .iptv: return 0
+        case .mediaShare, .iptv, .guangya: return 0
         }
     }
 
@@ -57,13 +59,15 @@ public enum ProviderKind: String, Codable, Sendable, CaseIterable {
     public var supportsAccountReauthentication: Bool {
         switch self {
         case .jellyfin, .emby, .plex, .silo, .subsonic: true
-        case .iptv, .mediaShare: false
+        case .iptv, .mediaShare, .guangya: false
         }
     }
 
     /// A rotating Silo refresh token belongs to one installation's login.
     /// Other devices pair independently instead of racing the same token.
-    public var permitsCredentialTransfer: Bool { self != .silo }
+    public var permitsCredentialTransfer: Bool { self != .silo && self != .guangya }
+
+    public var usesRotatingCredentials: Bool { self == .silo || self == .guangya }
 
     /// Whether `MediaProvider.playbackInfo` is idempotent — i.e. resolving a
     /// stream has **no server-side session side-effects**, so it is safe to call
@@ -87,7 +91,7 @@ public enum ProviderKind: String, Codable, Sendable, CaseIterable {
     public var playbackInfoIsIdempotent: Bool {
         switch self {
         case .plex, .mediaShare, .subsonic: return true
-        case .jellyfin, .emby, .silo, .iptv: return false
+        case .jellyfin, .emby, .silo, .iptv, .guangya: return false
         }
     }
 }

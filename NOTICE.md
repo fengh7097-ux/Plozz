@@ -21,7 +21,8 @@ embedded in the app bundle as frameworks (`AetherLibavcodec.framework`,
 
 | Component | Source (pinned) | License |
 |---|---|---|
-| AetherEngine (media engine; "Plozzigen") | `github.com/brandomoore/AetherEngine` @ `25f828b346d8d45fc2124191116bbed26c870cb8` | LGPL-3.0 with Apple Store exception |
+| AetherEngine (media engine; "Plozzigen") | `github.com/fengh7097-ux/AetherEngine` @ `0d0943caa686120e3326dd6d60304f0820458d9b` | LGPL-3.0 with Apple Store exception |
+| DVProbe Guangya device login and file protocol | `github.com/fengh7097-ux/DVProbe` @ `f1793a73e02488be74141e35c58f5219bc3fd2e3` | MIT, see `Sources/ProviderGuangya/LICENSE-DVProbe.txt` |
 | FFmpeg `libav*` (demux / decode / audio bridge / HLS-fMP4 mux) | `github.com/superuser404notfound/FFmpegBuild` @ `3.19.3` (FFmpeg **n8.1.3**) | **LGPL-2.1-or-later** |
 | dav1d 1.5.5 (AV1 software decoder, separate xcframework) | bundled by FFmpegBuild | BSD-2-Clause (permissive) |
 | zimg 3.0.6 (image scaling and color conversion) | bundled by FFmpegBuild | WTFPL |

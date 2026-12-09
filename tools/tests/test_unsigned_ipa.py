@@ -28,6 +28,7 @@ class UnsignedIPATests(unittest.TestCase):
         return {
             "CFBundleIdentifier": "com.thatcube.Plozz.selfbuild" + (".TopShelf" if extension else ""),
             "CFBundleExecutable": "TopShelf" if extension else "Plozz",
+            "CFBundleDisplayName": "Plozz" if platform == "ios" else "Plozz Self-build",
             "CFBundleSupportedPlatforms": [ipa.PLATFORMS[platform][2]],
             "CFBundleShortVersionString": "1.0", "CFBundleVersion": "123",
             "NSLocalNetworkUsageDescription": "Plozz uses your local network to reach media servers.",
@@ -73,6 +74,7 @@ class UnsignedIPATests(unittest.TestCase):
         self.assertEqual(env["PLOZZ_ID_SUFFIX"], ".selfbuild")
         self.assertEqual(env["XDG_CONFIG_HOME"], str(self.root / ".empty-config"))
         self.assertEqual(env["PLOZZ_BUILD_NUMBER"], "123")
+        self.assertEqual(ipa.build_environment(parent, self.root, "123", "ios")["PLOZZ_NAME_SUFFIX"], "")
 
     def test_command_failure_and_timeout_are_not_success(self):
         log = self.root / "failed.log"

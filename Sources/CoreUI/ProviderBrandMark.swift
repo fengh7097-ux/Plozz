@@ -53,7 +53,7 @@ public struct ProviderBrandMark: View {
         case .emby: "EmbyLogo"
         case .silo: "SiloLogo"
         case .subsonic: "NavidromeLogo"
-        case .mediaShare, .iptv: ""
+        case .mediaShare, .iptv, .guangya: ""
         }
     }
 
@@ -75,6 +75,7 @@ public struct ProviderBrandMark: View {
         switch provider {
         case .mediaShare: "externaldrive.connected.to.line.below.fill"
         case .iptv: "antenna.radiowaves.left.and.right"
+        case .guangya: "cloud.fill"
         case .jellyfin, .plex, .emby, .silo, .subsonic: nil
         }
     }
@@ -165,7 +166,7 @@ public struct ProviderBrandMark: View {
             return Color(red: 0, green: 0x34 / 255, blue: 0xFB / 255)
         case .subsonic:
             return Color(red: 0.18, green: 0.53, blue: 0.84)
-        case .mediaShare:
+        case .mediaShare, .guangya:
             // Neutral teal — reads as "storage/network", clearly not a Plex/
             // Jellyfin brand color, matching its second-class standing.
             return Color(red: 0x2A / 255, green: 0xA8 / 255, blue: 0x9E / 255)
@@ -189,7 +190,7 @@ public struct ProviderBrandMark: View {
                 return brandTint(.silo)
             case .subsonic:
                 return Color(red: 0.10, green: 0.35, blue: 0.65)
-            case .mediaShare:
+            case .mediaShare, .guangya:
                 return Color(red: 0.08, green: 0.46, blue: 0.43)
             case .iptv:
                 return Color(red: 0xB8 / 255, green: 0x31 / 255, blue: 0x47 / 255)
@@ -209,7 +210,7 @@ public struct ProviderBrandMark: View {
             return Color(red: 0.4, green: 0.6, blue: 1)
         case .subsonic:
             return Color(red: 0.4, green: 0.7, blue: 1)
-        case .mediaShare:
+        case .mediaShare, .guangya:
             return Color(red: 0.36, green: 0.82, blue: 0.77)
         case .iptv:
             return Color(red: 0xFF / 255, green: 0x8F / 255, blue: 0x9F / 255)

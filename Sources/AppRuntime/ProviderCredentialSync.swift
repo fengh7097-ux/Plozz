@@ -507,6 +507,7 @@ public final class ProviderCredentialSync {
     }
 
     private func restore(_ record: ProviderCredentialRecord, generation current: UInt64) async throws {
+        guard record.account.server.provider != .guangya else { throw AppError.unauthorized }
         guard let owner = cloudAccountID else { throw CancellationError() }
         var account = record.account
         guard let descriptor = PendingSyncedServersStore(defaults: defaults).pending.first(where: record.matches) else {
@@ -605,11 +606,12 @@ public final class ProviderCredentialSync {
             } else {
                 state = State()
             }
-            var result = PublicationRead(accounts: accounts.loadAccounts())
+            var result = PublicationRead(accounts: accounts.loadAccounts().filter { $0.server.provider != .guangya })
             let deviceID = accounts.deviceID()
             let encoder = ProviderCredentialSync.encoder()
             for (name, data) in fallback ?? [:] {
                 let record = try ProviderCredentialSync.decode(data, name: name)
+                guard record.account.server.provider != .guangya else { continue }
                 result.records[name] = removed.contains(record.account.id)
                     ? try encoder.encode(record.tombstone) : data
             }

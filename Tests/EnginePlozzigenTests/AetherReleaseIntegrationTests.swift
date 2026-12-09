@@ -695,11 +695,19 @@ final class AetherReleaseIntegrationTests: XCTestCase {
     func testFELConversionRequiresHostOptInAndPreservesMELWhenOff() {
         XCTAssertTrue(AetherEngine.OptionalComponent.dolbyVisionFelCurves.isBuiltIn)
         let enabled = PlozzigenVideoEngine.onDemandLoadOptions(dolbyVisionFELConversion: true)
-        XCTAssertEqual(enabled.dolbyVisionHandling, .profile7KnownLayers)
-        XCTAssertTrue(enabled.foldsDolbyVisionFEL)
-        XCTAssertFalse(enabled.preferDualLayerDolbyVision)
         let disabled = PlozzigenVideoEngine.onDemandLoadOptions(dolbyVisionFELConversion: false)
+        #if os(iOS)
+        XCTAssertTrue(AetherEngine.OptionalComponent.dualLayerDolbyVision.isBuiltIn)
+        XCTAssertTrue(enabled.preferDualLayerDolbyVision)
+        XCTAssertTrue(disabled.preferDualLayerDolbyVision)
+        XCTAssertEqual(enabled.dolbyVisionHandling, .automatic)
+        XCTAssertEqual(disabled.dolbyVisionHandling, .automatic)
+        #else
+        XCTAssertEqual(enabled.dolbyVisionHandling, .profile7KnownLayers)
+        XCTAssertFalse(enabled.preferDualLayerDolbyVision)
         XCTAssertEqual(disabled.dolbyVisionHandling, .profile7MELOnly)
+        #endif
+        XCTAssertTrue(enabled.foldsDolbyVisionFEL)
         XCTAssertFalse(disabled.foldsDolbyVisionFEL)
     }
 
@@ -789,7 +797,11 @@ final class AetherReleaseIntegrationTests: XCTestCase {
         XCTAssertFalse(options.preferDualLayerDolbyVision)
         XCTAssertFalse(options.upscalesLowResolutionVideo)
         XCTAssertFalse(options.audioShaping.isActive)
+        #if os(iOS)
+        XCTAssertTrue(PlozzigenVideoEngine.onDemandLoadOptions().preferDualLayerDolbyVision)
+        #else
         XCTAssertFalse(PlozzigenVideoEngine.onDemandLoadOptions().preferDualLayerDolbyVision)
+        #endif
     }
 
     @MainActor

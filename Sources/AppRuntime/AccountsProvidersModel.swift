@@ -513,7 +513,7 @@ public final class AccountsProvidersModel {
         case .jellyfin: .jellyfin
         case .emby: .emby
         case .iptv: .iptv
-        case .mediaShare, .silo, .subsonic: nil
+        case .mediaShare, .silo, .subsonic, .guangya: nil
         }
     }
 
@@ -861,7 +861,7 @@ public final class AccountsProvidersModel {
             // Silo locators refer to grants owned by the instance that negotiated
             // them. An unchanged login must survive refreshes on either side of start.
             let retained = updated.compactMap { account -> ProviderResolutionContext? in
-                guard account.server.provider == .silo, viewer == lastReloadedViewer,
+                guard account.server.provider.usesRotatingCredentials, viewer == lastReloadedViewer,
                       localProviders == nil, !accountSelectionIsUnavailable,
                       activeAccountIDs.contains(account.id), selectedIDs.contains(account.id),
                       let token = tokenResolver(account.id), !token.isEmpty else { return nil }

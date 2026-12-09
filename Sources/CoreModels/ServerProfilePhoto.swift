@@ -89,7 +89,7 @@ public extension ProviderKind {
     var suppliesProfilePhoto: Bool {
         switch self {
         case .emby, .jellyfin, .plex, .silo, .subsonic: true
-        case .iptv, .mediaShare: false
+        case .iptv, .mediaShare, .guangya: false
         }
     }
 }

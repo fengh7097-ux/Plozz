@@ -152,6 +152,8 @@ struct AddAccountView: View {
                 deviceID: deviceID, onAuthenticated: onSubsonicAuthenticated,
                 onCancel: navigateBackToChooser
             )
+        case .guangya:
+            chooser
         case .mediaShare:
             AddMediaShareView(
                 isPageReady: pageIsReady,
@@ -190,6 +192,7 @@ struct AddAccountView: View {
         case .plex: "plex"
         case .silo: "silo"
         case .subsonic: "subsonic"
+        case .guangya: "guangya"
         case .iptv: "iptv"
         case .mediaShare: "mediaShare"
         }
@@ -266,6 +269,7 @@ private enum ProviderChooserFocus: Hashable {
         case .plex: self = .plex
         case .silo: self = .silo
         case .subsonic: self = .subsonic
+        case .guangya: self = .back
         case .iptv: self = .iptv
         case .mediaShare: self = .mediaShare
         }

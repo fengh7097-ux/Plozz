@@ -51,6 +51,7 @@ let package = Package(
         .library(name: "ProviderJellyfin", targets: ["ProviderJellyfin"]),
         .library(name: "ProviderSilo", targets: ["ProviderSilo"]),
         .library(name: "ProviderSubsonic", targets: ["ProviderSubsonic"]),
+        .library(name: "ProviderGuangya", targets: ["ProviderGuangya"]),
         .library(name: "ProviderIPTV", targets: ["ProviderIPTV"]),
         .library(name: "ProviderPlex", targets: ["ProviderPlex"]),
         .library(name: "ProviderShare", targets: ["ProviderShare"]),
@@ -272,9 +273,9 @@ let package = Package(
         // Buffered direct-rendering PCM supports audio-only sync correction without seeking.
         // 7.78.0 keeps Plozz's bounded native subtitle reads and gates MetalFX at tvOS 27.2.
         localASSEngine.map { .package(path: $0, traits: ["DolbyVisionFelCurves"]) } ?? .package(
-            url: "https://github.com/brandomoore/AetherEngine",
-            revision: "25f828b346d8d45fc2124191116bbed26c870cb8",
-            traits: ["DolbyVisionFelCurves"]
+            url: "https://github.com/fengh7097-ux/AetherEngine",
+            revision: "0d0943caa686120e3326dd6d60304f0820458d9b",
+            traits: ["DolbyVisionFelCurves", "DualLayerDolbyVision"]
         ),
         // NOTE: FFmpegBuild (FFmpeg n8.1.x media libraries) and LibDovi (Dolby Vision
         // RPU parser) are transitive dependencies — AetherEngine declares and
@@ -389,6 +390,7 @@ let package = Package(
             name: "ProviderSubsonic",
             dependencies: ["CoreModels", "CoreNetworking"]
         ),
+        .target(name: "ProviderGuangya", dependencies: ["CoreModels"], exclude: ["LICENSE-DVProbe.txt"]),
         .target(
             name: "ProviderIPTV",
             dependencies: ["CoreModels", "CoreNetworking"],
@@ -970,6 +972,7 @@ let package = Package(
         .target(
             name: "AppShelliOS",
             dependencies: [
+                "ProviderGuangya",
                 "FeatureMusic",
                 "FeatureShareOnboarding",
                 "AppRuntime",

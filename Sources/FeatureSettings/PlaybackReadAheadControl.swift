@@ -43,6 +43,26 @@ private struct PlaybackReadAheadHelp: View {
     }
 }
 
+#if os(iOS)
+public struct GuangyaDiskCacheControl: View {
+    @AppStorage(GuangyaDiskCacheLimit.storageKey)
+    private var selection = GuangyaDiskCacheLimit.default
+
+    public init() {}
+
+    public var body: some View {
+        Picker(selection: $selection) {
+            ForEach(GuangyaDiskCacheLimit.allCases, id: \.self) { limit in
+                Text(verbatim: limit.title).tag(limit)
+            }
+        } label: {
+            Text(verbatim: "光鸭磁盘预读")
+        }
+        .accessibilityIdentifier("guangya-disk-cache")
+    }
+}
+#endif
+
 public struct LivePlaybackBufferControl: View {
     @AppStorage private var selection: LivePlaybackBuffer
 

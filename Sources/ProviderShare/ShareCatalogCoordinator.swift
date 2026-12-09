@@ -200,7 +200,9 @@ public actor ShareCatalogCoordinator: ShareCatalogCoordinating {
         automaticWorkScope = scope
         var pausedScans = 0
         for (accountKey, runtime) in Array(runtimes) where !scope.accountKeys.contains(accountKey) {
-            let tasks = runtime.scanTasks.filter { scanRequestsByTaskID[$0.key]?.force == false }
+            let tasks = runtime.scanTasks.filter {
+                runtime.requiresActiveProfile || scanRequestsByTaskID[$0.key]?.force == false
+            }
             guard !tasks.isEmpty else { continue }
             pausedScans += tasks.count
             runtime.stampCancellationReasons(taskIDs: tasks.keys, owner: .profileScopeChanged)
@@ -671,6 +673,32 @@ public actor ShareCatalogCoordinator: ShareCatalogCoordinating {
         )
     }
 
+    /// A directory-only source provides listing and stable file IDs. External
+    /// metadata uses the same scheduler without opening local sidecar readers.
+    package func catalogReader(
+        accountKey: String,
+        displayName: String,
+        credentialRevision: CredentialRevision,
+        libraryConfiguration: MediaShareLibraryConfiguration,
+        scheduleScan: Bool,
+        listDirectory: @escaping @Sendable (String) async throws -> [RemoteFileEntry]
+    ) async -> any ShareCatalogReading {
+        await store(
+            accountKey: accountKey,
+            displayName: displayName,
+            credentialRevision: credentialRevision,
+            libraryConfiguration: libraryConfiguration,
+            scheduleScan: scheduleScan,
+            sessionFactory: nil,
+            listDirectory: listDirectory
+        )
+    }
+
+    package func sourceFileID(accountKey: String, relativePath: String) async -> String? {
+        guard let runtime = runtimes[accountKey], runtime.isActive else { return nil }
+        return await runtime.store.sourceFileID(for: relativePath)
+    }
+
     /// Return the shared catalog store for a share, creating it (and a dedicated
     /// scan transport session + scanner + enricher) on first use, and kicking a
     /// throttled background scan followed by enrichment. The scan browser is
@@ -681,7 +709,8 @@ public actor ShareCatalogCoordinator: ShareCatalogCoordinating {
         credentialRevision: CredentialRevision,
         libraryConfiguration: MediaShareLibraryConfiguration? = nil,
         scheduleScan: Bool = true,
-        sessionFactory: @escaping ShareTransportSessionFactory
+        sessionFactory: ShareTransportSessionFactory?,
+        listDirectory: (@Sendable (String) async throws -> [RemoteFileEntry])? = nil
     ) async -> ShareCatalogStore {
         while true {
             if let invalidationTask = runtimes[accountKey]?.invalidationTask {
@@ -695,7 +724,8 @@ public actor ShareCatalogCoordinator: ShareCatalogCoordinating {
                         metadataConfig: metadataConfig
                     ),
                     pacer: scanPacer,
-                    arbiter: arbiterFactory(accountKey)
+                    arbiter: arbiterFactory(accountKey),
+                    requiresActiveProfile: listDirectory != nil
                 )
                 runtimes[accountKey] = created
                 return created
@@ -815,15 +845,19 @@ public actor ShareCatalogCoordinator: ShareCatalogCoordinating {
                 // per connection, so parallelism comes from N separate transport sessions
                 // (each its own socket), dedicated to scanning so a walk never starves
                 // live browsing. The scanner builds `concurrency` of them per scan.
-                let makeLister: @Sendable () -> ShareScanner.ScanLister = {
-                    let browser = ShareTransportBrowser(
-                        role: .scanner,
-                        sessionFactory: sessionFactory
-                    )
-                    return ShareScanner.ScanLister(
-                        list: { try await browser.listDirectory($0) },
-                        close: { await browser.close() }
-                    )
+                let makeLister: @Sendable () -> ShareScanner.ScanLister
+                if let listDirectory {
+                    makeLister = { ShareScanner.ScanLister(list: listDirectory, close: {}) }
+                } else if let sessionFactory {
+                    makeLister = {
+                        let browser = ShareTransportBrowser(role: .scanner, sessionFactory: sessionFactory)
+                        return ShareScanner.ScanLister(
+                            list: { try await browser.listDirectory($0) },
+                            close: { await browser.close() }
+                        )
+                    }
+                } else {
+                    preconditionFailure("A catalog must have a directory source")
                 }
                 runtime.scanner = ShareScanner(
                     store: store, shareID: accountKey, name: displayName,
@@ -874,7 +908,14 @@ public actor ShareCatalogCoordinator: ShareCatalogCoordinating {
                     // checked per step inside `runSlice`, at the point of use.
                     mayRun: { true },
                     runSlice: { budget in
-                        await ShareMetadataWorkComposition.runSlice(
+                        guard let localEnricher, let artworkProbeWorker else {
+                            return await enricher.enrichPendingSlice(
+                                maxItems: budget.externalItemsPerSlice,
+                                maxDuration: budget.externalSliceDuration,
+                                concurrency: budget.externalConcurrency
+                            )
+                        }
+                        return await ShareMetadataWorkComposition.runSlice(
                             accountKey: accountKey,
                             budget: budget,
                             local: localEnricher,
@@ -884,6 +925,10 @@ public actor ShareCatalogCoordinator: ShareCatalogCoordinating {
                         )
                     },
                     runItem: { itemID in
+                        guard let localEnricher else {
+                            await enricher.enrichOne(itemID: itemID)
+                            return
+                        }
                         await ShareMetadataWorkComposition.runItem(
                             accountKey: accountKey,
                             itemID: itemID,
@@ -949,6 +994,7 @@ public actor ShareCatalogCoordinator: ShareCatalogCoordinating {
             }
         }
         guard let runtime = runtimes[accountKey],
+              !runtime.requiresActiveProfile || permitsAutomaticWork(accountKey),
               let scanner = runtime.scanner,
               let scannerID = runtime.scannerID else {
             return
@@ -1241,7 +1287,8 @@ public actor ShareCatalogCoordinator: ShareCatalogCoordinating {
         scanner: ShareScanner,
         force: Bool
     ) async {
-        guard force || permitsAutomaticWork(accountKey) else { return }
+        let allowsUnscopedWork = !runtime.requiresActiveProfile
+        guard (force && allowsUnscopedWork) || permitsAutomaticWork(accountKey) else { return }
         guard backgroundWorkAllowed else {
             markScanPendingForeground(accountKey, force: force)
             return
@@ -1265,7 +1312,7 @@ public actor ShareCatalogCoordinator: ShareCatalogCoordinating {
         let scanGeneration = UUID()
         if shouldEnrich { await metadataScheduler.suspend(accountKey: accountKey) }
         guard backgroundWorkAllowed,
-              force || permitsAutomaticWork(accountKey),
+              (force && allowsUnscopedWork) || permitsAutomaticWork(accountKey),
               lifecycleRevision == backgroundWorkRevision,
               runtime.isActive,
               runtime.scanner === scanner,
@@ -1293,7 +1340,7 @@ public actor ShareCatalogCoordinator: ShareCatalogCoordinating {
         }
         if shouldEnrich { await metadataScheduler.resume(accountKey: accountKey) }
         guard backgroundWorkAllowed,
-              force || permitsAutomaticWork(accountKey),
+              (force && allowsUnscopedWork) || permitsAutomaticWork(accountKey),
               lifecycleRevision == backgroundWorkRevision,
               runtime.isActive,
               runtime.scanner === scanner,
@@ -1354,7 +1401,9 @@ public actor ShareCatalogCoordinator: ShareCatalogCoordinating {
             resource.markDrained()
             await scannerLease.finishAndWait()
             if shouldEnrich, !Task.isCancelled {
-                await self?.metadataScheduler.enqueueBacklog(accountKey: accountKey, userRequested: force)
+                await self?.metadataScheduler.enqueueBacklog(
+                    accountKey: accountKey, userRequested: force && allowsUnscopedWork
+                )
             }
             let completedAt: Date?
             if outcome.earnsCompletionStamp,

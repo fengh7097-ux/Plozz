@@ -44,3 +44,27 @@ public struct PlaybackReadAheadStore {
         defaults.set(preference.rawValue, forKey: Self.storageKey)
     }
 }
+
+/// Device setting for the temporary source-byte cache of Guangya direct playback.
+public enum GuangyaDiskCacheLimit: Int, CaseIterable, Sendable {
+    case mb300 = 300
+    case mb500 = 500
+    case gb1 = 1_000
+    case gb2 = 2_000
+    case gb3 = 3_000
+    case gb4 = 4_000
+    case gb5 = 5_000
+
+    public static let storageKey = "com.plozz.guangyaDiskCacheMB"
+    public static let `default`: Self = .mb500
+
+    public var byteCount: Int { rawValue * 1_000_000 }
+
+    public var title: String {
+        rawValue < 1_000 ? "\(rawValue) MB" : "\(rawValue / 1_000) GB"
+    }
+
+    public static func load(defaults: UserDefaults = .standard) -> Self {
+        Self(rawValue: defaults.integer(forKey: storageKey)) ?? .default
+    }
+}

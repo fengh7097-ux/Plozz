@@ -75,6 +75,7 @@ struct CatalogAsset: Sendable, Equatable {
     /// computed on demand) and for episodes with no provable show folder. Disc
     /// movies use their containing movie folder rather than the BDMV directory.
     var metadataRoot: String?
+    var sourceFileID: String? = nil
 }
 
 /// Which supported NFO sidecar name/position a discovered `.nfo` file matches.
@@ -113,7 +114,7 @@ struct LocalSidecarCandidate: Sendable, Equatable {
 }
 
 /// Central id scheme for catalog items so the store, scanner, and provider agree.
-enum ShareCatalogID {
+package enum ShareCatalogID {
     static let moviesLibrary = "share:lib:movies"
     static let tvLibrary = "share:lib:tv"
     static let animeLibrary = "share:lib:anime"
@@ -137,7 +138,7 @@ enum ShareCatalogID {
 
     /// Playable leaf id — identical to the raw browser's `f:` scheme so playback
     /// and watch-state keys are shared.
-    static func file(_ relPath: String) -> String { "f:\(relPath)" }
+    package static func file(_ relPath: String) -> String { "f:\(relPath)" }
     static func fileBrowserID(for containerID: String) -> String {
         "share:files:\(containerID)"
     }
@@ -162,13 +163,13 @@ enum ShareCatalogID {
         return entry
     }
 
-    static func relPath(forFileID id: String) -> String? {
+    package static func relPath(forFileID id: String) -> String? {
         id.hasPrefix("f:") ? String(id.dropFirst(2)) : nil
     }
 
     static func series(_ key: String) -> String { "series:\(key)" }
     static func isSeries(_ id: String) -> Bool { id.hasPrefix("series:") }
-    static func seriesKey(forSeriesID id: String) -> String? {
+    package static func seriesKey(forSeriesID id: String) -> String? {
         id.hasPrefix("series:") ? String(id.dropFirst("series:".count)) : nil
     }
 
@@ -176,7 +177,7 @@ enum ShareCatalogID {
     /// the individual files that share the key. Mirrors the `series:<key>` scheme.
     static func movie(_ key: String) -> String { "movie:\(key)" }
     static func isMovie(_ id: String) -> Bool { id.hasPrefix("movie:") }
-    static func movieKey(forMovieID id: String) -> String? {
+    package static func movieKey(forMovieID id: String) -> String? {
         id.hasPrefix("movie:") ? String(id.dropFirst("movie:".count)) : nil
     }
 
@@ -207,7 +208,7 @@ enum ShareCatalogID {
     /// Decode a `season:<key>:<n>` id back into `(seriesKey, seasonNumber)`.
     /// The season number is the trailing `:<int>`; everything between the
     /// `season:` prefix and that is the (possibly `:`-containing) series key.
-    static func seasonComponents(forSeasonID id: String) -> (seriesKey: String, season: Int)? {
+    package static func seasonComponents(forSeasonID id: String) -> (seriesKey: String, season: Int)? {
         guard id.hasPrefix("season:") else { return nil }
         let body = String(id.dropFirst("season:".count))
         guard let sep = body.lastIndex(of: ":") else { return nil }

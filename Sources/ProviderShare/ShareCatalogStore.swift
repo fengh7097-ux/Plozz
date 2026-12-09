@@ -404,8 +404,8 @@ actor ShareCatalogStore {
         INSERT INTO assets
           (rel_path, basename, size, modified_at, first_seen_at, last_scan,
            kind, library, title, sort_title, year, series_title, series_key, season, episode,
-           movie_key, movie_title_key, metadata_root, explicit_ids_json)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+           movie_key, movie_title_key, metadata_root, explicit_ids_json, source_file_id)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
         ON CONFLICT(rel_path) DO UPDATE SET
           basename=excluded.basename, size=excluded.size, modified_at=excluded.modified_at,
           last_scan=excluded.last_scan, kind=excluded.kind, library=excluded.library,
@@ -414,6 +414,7 @@ actor ShareCatalogStore {
           season=excluded.season, episode=excluded.episode, movie_key=excluded.movie_key,
           movie_title_key=excluded.movie_title_key, metadata_root=excluded.metadata_root,
           explicit_ids_json=excluded.explicit_ids_json,
+          source_file_id=excluded.source_file_id,
           movie_group_key=CASE
             WHEN assets.movie_key=excluded.movie_key
              AND assets.movie_title_key=excluded.movie_title_key
@@ -472,6 +473,7 @@ actor ShareCatalogStore {
                         19,
                         a.explicitProviderIDs.isEmpty ? nil : encodeJSON(a.explicitProviderIDs)
                     )
+                    bindOptText(stmt, 20, a.sourceFileID)
                     guard sqlite3_step(stmt) == SQLITE_DONE else { return false }
                 }
                 return true
@@ -2938,6 +2940,18 @@ actor ShareCatalogStore {
     /// Resolve any catalog id to a rich `MediaItem`, or `nil` if unknown here.
     func item(id: String) async -> MediaItem? {
         await withCatalogRead(unavailable: nil) { readQueries.item(id: id) }
+    }
+
+    func sourceFileID(for relativePath: String) async -> String? {
+        await withCatalogRead(unavailable: nil) {
+            var id: String?
+            query("SELECT source_file_id FROM assets WHERE rel_path = ?;", bind: {
+                bindText($0, 1, relativePath)
+            }, row: {
+                id = columnText($0, 0)
+            })
+            return id
+        }
     }
 
     func itemsWithPerson(id personID: String?, name: String, limit: Int) async -> [MediaItem] {

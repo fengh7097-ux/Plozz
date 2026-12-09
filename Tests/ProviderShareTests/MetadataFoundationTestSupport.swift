@@ -104,13 +104,13 @@ final class PipelineFactorySpy: ShareMetadataPipelineFactory, @unchecked Sendabl
         accountKey: String,
         credentialRevision: CredentialRevision,
         reporter: ShareScanReporter,
-        sessionFactory: @escaping ShareTransportSessionFactory
+        sessionFactory: ShareTransportSessionFactory?
     ) -> ShareMetadataPipeline {
         lock.withLock {
             makeCountStorage += 1
             identitiesStorage.append(ObjectIdentifier(resolver as AnyObject))
         }
-        let browser = ShareTransportBrowser(role: .metadata, sessionFactory: sessionFactory)
+        let browser = sessionFactory.map { ShareTransportBrowser(role: .metadata, sessionFactory: $0) }
         return ShareMetadataPipeline(
             external: ShareEnricher(
                 store: store,
@@ -118,11 +118,11 @@ final class PipelineFactorySpy: ShareMetadataPipelineFactory, @unchecked Sendabl
                 shareID: accountKey,
                 reporter: reporter
             ),
-            local: ShareLocalMetadataEnricher(store: store, browser: browser),
-            artwork: ShareLocalArtworkProbeWorker(
-                store: store, browser: browser, accountID: accountKey,
+            local: browser.map { ShareLocalMetadataEnricher(store: store, browser: $0) },
+            artwork: browser.map { ShareLocalArtworkProbeWorker(
+                store: store, browser: $0, accountID: accountKey,
                 credentialRevision: credentialRevision
-            )
+            ) }
         )
     }
 }
@@ -142,9 +142,9 @@ struct TestPipelineFactory: ShareMetadataPipelineFactory {
         accountKey: String,
         credentialRevision: CredentialRevision,
         reporter: ShareScanReporter,
-        sessionFactory: @escaping ShareTransportSessionFactory
+        sessionFactory: ShareTransportSessionFactory?
     ) -> ShareMetadataPipeline {
-        let browser = ShareTransportBrowser(role: .metadata, sessionFactory: sessionFactory)
+        let browser = sessionFactory.map { ShareTransportBrowser(role: .metadata, sessionFactory: $0) }
         return ShareMetadataPipeline(
             external: ShareEnricher(
                 store: store,
@@ -152,11 +152,11 @@ struct TestPipelineFactory: ShareMetadataPipelineFactory {
                 shareID: accountKey,
                 reporter: reporter
             ),
-            local: ShareLocalMetadataEnricher(store: store, browser: browser),
-            artwork: ShareLocalArtworkProbeWorker(
-                store: store, browser: browser, accountID: accountKey,
+            local: browser.map { ShareLocalMetadataEnricher(store: store, browser: $0) },
+            artwork: browser.map { ShareLocalArtworkProbeWorker(
+                store: store, browser: $0, accountID: accountKey,
                 credentialRevision: credentialRevision
-            )
+            ) }
         )
     }
 }

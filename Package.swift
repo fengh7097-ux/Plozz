@@ -274,7 +274,7 @@ let package = Package(
         // 7.78.0 keeps Plozz's bounded native subtitle reads and gates MetalFX at tvOS 27.2.
         localASSEngine.map { .package(path: $0, traits: ["DolbyVisionFelCurves"]) } ?? .package(
             url: "https://github.com/fengh7097-ux/AetherEngine",
-            revision: "0d0943caa686120e3326dd6d60304f0820458d9b",
+            revision: "525cd8e5d3f61003e1d86d9155c3c3857495b0a3",
             traits: ["DolbyVisionFelCurves", "DualLayerDolbyVision"]
         ),
         // NOTE: FFmpegBuild (FFmpeg n8.1.x media libraries) and LibDovi (Dolby Vision
@@ -390,7 +390,11 @@ let package = Package(
             name: "ProviderSubsonic",
             dependencies: ["CoreModels", "CoreNetworking"]
         ),
-        .target(name: "ProviderGuangya", dependencies: ["CoreModels"], exclude: ["LICENSE-DVProbe.txt"]),
+        .target(
+            name: "ProviderGuangya",
+            dependencies: ["CoreModels", "MediaTransportCore", "ProviderShare"],
+            exclude: ["LICENSE-DVProbe.txt"]
+        ),
         .target(
             name: "ProviderIPTV",
             dependencies: ["CoreModels", "CoreNetworking"],
@@ -1111,6 +1115,10 @@ let package = Package(
         .testTarget(
             name: "ProviderSubsonicTests",
             dependencies: ["ProviderSubsonic", "CoreModels", "CoreNetworking"]
+        ),
+        .testTarget(
+            name: "ProviderGuangyaTests",
+            dependencies: ["ProviderGuangya", "CoreModels", "MediaTransportCore", "ProviderShare"]
         ),
         .testTarget(
             name: "ProviderIPTVTests",

@@ -1517,7 +1517,8 @@ actor ShareScanner {
                 title: g.title, year: g.year,
                 seriesTitle: nil, seriesKey: nil, season: nil, episode: nil,
                 movieKey: movieKey, movieTitleKey: movieTitleKey,
-                explicitProviderIDs: explicitIDs, metadataRoot: nil
+                explicitProviderIDs: explicitIDs, metadataRoot: nil,
+                sourceFileID: entry.stableFileID
             )
         case .episode(let ep):
             let anime = libraryConfiguration?.contentType == .tvShows
@@ -1537,7 +1538,8 @@ actor ShareScanner {
                 metadataRoot: seriesMetadataRoot(
                     relPath: relPath,
                     libraryConfiguration: libraryConfiguration
-                )
+                ),
+                sourceFileID: entry.stableFileID
             )
         }
     }

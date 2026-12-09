@@ -269,6 +269,8 @@ public final class DefaultMediaShareRuntime: MediaShareRuntime {
         )
     }
 
+    package var fileCatalogCoordinator: ShareCatalogCoordinator { coordinator }
+
     public var artworkNetworkFileService: ArtworkNetworkFileService {
         ArtworkNetworkFileService(
             loader: MediaShareArtworkLoader(

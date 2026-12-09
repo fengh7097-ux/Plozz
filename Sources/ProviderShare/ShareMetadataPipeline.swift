@@ -5,8 +5,8 @@ import CoreModels
 /// only their lifecycle, not the concrete resolver/enricher construction policy.
 struct ShareMetadataPipeline: Sendable {
     let external: ShareEnricher
-    let local: ShareLocalMetadataEnricher
-    let artwork: ShareLocalArtworkProbeWorker
+    let local: ShareLocalMetadataEnricher?
+    let artwork: ShareLocalArtworkProbeWorker?
 }
 
 /// Constructs a ``ShareMetadataPipeline`` for a share. Injected into the coordinator
@@ -18,7 +18,7 @@ protocol ShareMetadataPipelineFactory: Sendable {
         accountKey: String,
         credentialRevision: CredentialRevision,
         reporter: ShareScanReporter,
-        sessionFactory: @escaping ShareTransportSessionFactory
+        sessionFactory: ShareTransportSessionFactory?
     ) -> ShareMetadataPipeline
 }
 
@@ -35,9 +35,9 @@ struct DefaultShareMetadataPipelineFactory: ShareMetadataPipelineFactory {
         accountKey: String,
         credentialRevision: CredentialRevision,
         reporter: ShareScanReporter,
-        sessionFactory: @escaping ShareTransportSessionFactory
+        sessionFactory: ShareTransportSessionFactory?
     ) -> ShareMetadataPipeline {
-        let browser = ShareTransportBrowser(role: .metadata, sessionFactory: sessionFactory)
+        let browser = sessionFactory.map { ShareTransportBrowser(role: .metadata, sessionFactory: $0) }
         return ShareMetadataPipeline(
             external: ShareEnricher(
                 store: store,
@@ -45,13 +45,13 @@ struct DefaultShareMetadataPipelineFactory: ShareMetadataPipelineFactory {
                 shareID: accountKey,
                 reporter: reporter
             ),
-            local: ShareLocalMetadataEnricher(store: store, browser: browser),
-            artwork: ShareLocalArtworkProbeWorker(
+            local: browser.map { ShareLocalMetadataEnricher(store: store, browser: $0) },
+            artwork: browser.map { ShareLocalArtworkProbeWorker(
                 store: store,
-                browser: browser,
+                browser: $0,
                 accountID: accountKey,
                 credentialRevision: credentialRevision
-            )
+            ) }
         )
     }
 

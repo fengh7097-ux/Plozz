@@ -318,6 +318,9 @@ final class CatalogConnection {
         if !hasColumn(table: "assets", column: "explicit_ids_json") {
             apply("ALTER TABLE assets ADD COLUMN explicit_ids_json TEXT;")
         }
+        if !hasColumn(table: "assets", column: "source_file_id") {
+            apply("ALTER TABLE assets ADD COLUMN source_file_id TEXT;")
+        }
         // MARK: Step 4 — local artwork inventory / associations (v3)
         //
         // This remains additive: v2 catalog content and external enrichment lanes

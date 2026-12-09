@@ -9,6 +9,49 @@ import MediaTransportCore
 /// throttle repeat walks — all without a real SMB server (an in-memory tree is
 /// injected as the directory lister).
 final class ShareScannerTests: XCTestCase {
+    func testDirectoryOnlyScanPersistsFileIDAndExternalMetadataAcrossPartialWalk() async throws {
+        struct Metadata: ShareMetadataResolving {
+            func resolve(_ request: ShareEnrichRequest) async -> EnrichmentRecord {
+                EnrichmentRecord(
+                    providerIDs: ["Tmdb": "27205"],
+                    overview: "A catalog synopsis.",
+                    posterURL: URL(string: "https://example.test/inception.jpg")
+                )
+            }
+        }
+
+        let directory = tempDir()
+        let store = ShareCatalogStore(accountKey: "opaque-file", directory: directory)
+        let entry = try RemoteFileEntry(
+            relativePath: "Inception (2010).mkv", kind: .file, size: 123, stableFileID: "drive-file-id"
+        )
+        let scanner = ShareScanner(
+            store: store,
+            shareID: "opaque-file",
+            libraryConfiguration: MediaShareLibraryConfiguration(name: "Films", contentType: .movies),
+            makeLister: { .init(list: { _ in [entry] }, close: {}) }
+        )
+        let completed = await scanner.scan()
+        XCTAssertEqual(completed, .completedClean)
+
+        let enricher = ShareEnricher(store: store, resolver: Metadata())
+        await enricher.enrichPending()
+        let initialRows = await store.movies(offset: 0, limit: 10)
+        let indexed = try XCTUnwrap(initialRows.first)
+        XCTAssertEqual(indexed.overview, "A catalog synopsis.")
+        XCTAssertEqual(indexed.posterURL?.absoluteString, "https://example.test/inception.jpg")
+
+        let failedScan = ShareScanner(store: store, shareID: "opaque-file", makeLister: {
+            .init(list: { _ in throw MediaTransportError.timeout }, close: {})
+        })
+        _ = await failedScan.scan()
+        let reopened = ShareCatalogStore(accountKey: "opaque-file", directory: directory)
+        let fileID = await reopened.sourceFileID(for: entry.relativePath)
+        let rows = await reopened.movies(offset: 0, limit: 10)
+        XCTAssertEqual(fileID, "drive-file-id")
+        XCTAssertEqual(rows.map(\.id), [indexed.id])
+    }
+
     private final class ReachabilityRecorder: @unchecked Sendable {
         private let lock = NSLock()
         private var events: [Bool] = []

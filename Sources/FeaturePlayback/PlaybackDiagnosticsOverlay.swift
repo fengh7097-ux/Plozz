@@ -340,7 +340,10 @@ struct PlaybackDiagnosticsOverlay: View {
                 optionalRow(LocalizedStringResource("Engine buffer", comment: "Playback diagnostics label for media buffered ahead by the playback engine."), PlaybackDiagnostics.formatBuffer(d.engineBufferedSecondsAhead))
             }
             if let cache = d.sessionCache {
-                let format = ByteCountFormatStyle(style: .binary, allowedUnits: [.mb, .gb], spellsOutZero: false)
+                let format = ByteCountFormatStyle(
+                    style: cache.sourceAheadBytes == nil ? .binary : .decimal,
+                    allowedUnits: [.mb, .gb], spellsOutZero: false
+                )
                     .locale(locale)
                 row(LocalizedStringResource("Cache storage", comment: "Playback diagnostics: whether buffered media is kept in memory or on disk."),
                     cache.storage == .memory
@@ -348,6 +351,9 @@ struct PlaybackDiagnosticsOverlay: View {
                         : Text(LocalizedStringResource("playback.diagnostics.cache.disk", defaultValue: "Disk", comment: "Playback cache storage in temporary files.")))
                 row("Playback cache",
                     "\(cache.residentBytes.formatted(format)) / \(cache.effectiveBudgetBytes.formatted(format))")
+                if let sourceAheadBytes = cache.sourceAheadBytes {
+                    row(Text(verbatim: "连续预读"), Text(verbatim: sourceAheadBytes.formatted(format)))
+                }
                 if let target = cache.targetSeconds, target.isFinite, target > 0 {
                     row(LocalizedStringResource("Read-ahead target", comment: "Requested buffer duration, not the amount already buffered."),
                         Duration.seconds(target).formatted(

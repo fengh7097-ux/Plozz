@@ -6,16 +6,19 @@ import SwiftUI
 public struct ShareCatalogRefreshObserver: View {
     private let shareID: String
     private let status: ShareScanStatusModel?
+    private let refreshAfterEnrichment: Bool
     private let onRefresh: () async -> Void
     @State private var pendingChange: Date?
 
     public init(
         shareID: String,
         status: ShareScanStatusModel?,
+        refreshAfterEnrichment: Bool = false,
         onRefresh: @escaping () async -> Void
     ) {
         self.shareID = shareID
         self.status = status
+        self.refreshAfterEnrichment = refreshAfterEnrichment
         self.onRefresh = onRefresh
     }
 
@@ -29,6 +32,9 @@ public struct ShareCatalogRefreshObserver: View {
                 // Even an unchanged scan restores the inventory proof required
                 // to replace physical folders with their catalog titles.
                 if let completion { pendingChange = completion }
+            }
+            .onChange(of: refreshAfterEnrichment ? status?.byShare[shareID]?.isEnriching : nil) { oldValue, newValue in
+                if oldValue == true, newValue == false { pendingChange = Date() }
             }
             .task(id: pendingChange) {
                 guard pendingChange != nil else { return }

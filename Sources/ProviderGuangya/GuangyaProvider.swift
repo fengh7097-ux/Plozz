@@ -1,12 +1,13 @@
 import CoreModels
 import Foundation
+import ProviderShare
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
 
 /// File IDs stay opaque. A download ticket is resolved at load time from the
 /// active account, just like other provider-owned HTTP locators.
-public final class GuangyaProvider: MediaProvider, ProviderHTTPResourceResolving {
+public final class GuangyaProvider: MediaProvider, MediaFileBrowsing, MediaSortFieldProviding, ProviderHTTPResourceResolving {
     public static let rootID = "guangya-root"
     public let kind: ProviderKind = .guangya
     public let session: UserSession
@@ -14,6 +15,7 @@ public final class GuangyaProvider: MediaProvider, ProviderHTTPResourceResolving
     private let accountID: String
     private let revision: CredentialRevision
     private let client: GuangyaClient
+    private let catalogCoordinator: ShareCatalogCoordinator?
     private let lock = NSLock()
     private var listedItems: [String: MediaItem] = [:]
     private static let resource = "/userres/v1/get_res_download_url"
@@ -21,12 +23,17 @@ public final class GuangyaProvider: MediaProvider, ProviderHTTPResourceResolving
         "mkv", "mp4", "mov", "m4v", "ts", "m2ts", "mts", "webm", "avi", "mpeg", "mpg", "flv", "wmv", "vob", "3gp",
     ]
 
-    public init(context: ProviderResolutionContext, credentials: any RotatingCredentialStoring) {
+    public init(
+        context: ProviderResolutionContext,
+        credentials: any RotatingCredentialStoring,
+        catalogCoordinator: ShareCatalogCoordinator? = nil
+    ) {
         var session = context.session
         session.accessToken = ""
         self.session = session
         accountID = context.accountID
         revision = context.credentialRevision
+        self.catalogCoordinator = catalogCoordinator
         client = GuangyaClient(
             deviceID: session.deviceID,
             storage: StoredGrant(accountID: context.accountID, revision: context.credentialRevision, credentials: credentials),
@@ -38,10 +45,68 @@ public final class GuangyaProvider: MediaProvider, ProviderHTTPResourceResolving
         MediaLibrary(id: Self.rootID, title: kind.displayName, kind: .folder, sourceAccountID: accountID)
     }
 
-    public func libraries() async throws -> [MediaLibrary] { [rootLibrary] }
+    public var fileBrowserLibrary: MediaLibrary { rootLibrary }
+
+    public var libraryMount: GuangyaLibraryMount? { GuangyaLibraryMount.load(accountID: accountID) }
+
+    public func catalogStatusID(for containerID: String) -> String? {
+        guard let mount = libraryMount, mount.library(accountID: accountID).id == containerID else { return nil }
+        return mount.catalogKey(accountID: accountID)
+    }
+
+    public static func isIndexedLibrary(_ id: String) -> Bool { id.hasPrefix("guangya-library:") }
+
+    public func supportedSortFields(in containerID: String, kind: MediaItemKind) -> [SortField] {
+        [.name, .dateAdded]
+    }
+
+    public func configureLibrary(_ mount: GuangyaLibraryMount) throws -> String? {
+        guard catalogCoordinator != nil,
+              mount.folderID == Self.rootID || lock.withLock({ listedItems[mount.folderID]?.kind == .folder }) else {
+            throw AppError.notFound
+        }
+        let previous = libraryMount
+        try GuangyaLibraryMount.save(mount, accountID: accountID)
+        return previous == mount ? nil : previous?.catalogKey(accountID: accountID)
+    }
+
+    public func rescanLibrary() async throws {
+        guard let mount = libraryMount, let catalogCoordinator else { throw AppError.notFound }
+        _ = try await catalog(for: mount, scheduleScan: false)
+        try checkCurrent(mount)
+        await catalogCoordinator.rescan(accountKey: mount.catalogKey(accountID: accountID))
+    }
+
+    public func libraries() async throws -> [MediaLibrary] {
+        guard catalogCoordinator != nil, let mount = libraryMount else { return [rootLibrary] }
+        _ = try await catalog(for: mount)
+        return [mount.library(accountID: accountID), rootLibrary]
+    }
+
     public func continueWatching(limit: Int) async throws -> [MediaItem] { [] }
-    public func latest(limit: Int) async throws -> [MediaItem] { [] }
-    public func search(query: String, limit: Int) async throws -> [MediaItem] { [] }
+
+    public func latest(limit: Int) async throws -> [MediaItem] {
+        guard let mount = libraryMount else { return [] }
+        let reader = try await catalog(for: mount)
+        let rows = await reader.latest(limit: limit)
+        try checkCurrent(mount)
+        return rows.map { project($0, mount: mount) }
+    }
+
+    public func latest(limit: Int, inLibraries libraryIDs: [String]?) async throws -> [MediaItem] {
+        guard libraryIDs == nil || libraryIDs?.contains(where: Self.isIndexedLibrary) == true else { return [] }
+        return try await latest(limit: limit).filter { item in
+            libraryIDs == nil || item.libraryID.map { libraryIDs?.contains($0) == true } == true
+        }
+    }
+
+    public func search(query: String, limit: Int) async throws -> [MediaItem] {
+        guard let mount = libraryMount else { return [] }
+        let reader = try await catalog(for: mount)
+        let rows = await reader.search(query: query, limit: limit)
+        try checkCurrent(mount)
+        return rows.map { project($0, mount: mount) }
+    }
     public func imageURL(itemID: String, kind: ImageKind, maxWidth: Int?) -> URL? { nil }
     public func reportPlayback(_ progress: PlaybackProgress, event: PlaybackEvent) async throws {}
 
@@ -61,16 +126,57 @@ public final class GuangyaProvider: MediaProvider, ProviderHTTPResourceResolving
     }
 
     public func item(id: String) async throws -> MediaItem {
+        if id.hasPrefix(Self.indexItemPrefix) {
+            guard let mount = libraryMount, let key = indexID(id, mount: mount) else { throw AppError.notFound }
+            let reader = try await catalog(for: mount)
+            guard let item = await reader.item(id: key) else { throw AppError.notFound }
+            try checkCurrent(mount)
+            await catalogCoordinator?.enrichItem(accountKey: mount.catalogKey(accountID: accountID), itemID: key)
+            return project(item, mount: mount)
+        }
         guard let item = lock.withLock({ listedItems[id] }) else { throw AppError.notFound }
         return item
     }
 
     public func children(of itemID: String) async throws -> [MediaItem] {
-        try await folder(itemID, page: 0).items
+        if itemID.hasPrefix(Self.indexItemPrefix) {
+            guard let mount = libraryMount, let key = indexID(itemID, mount: mount) else { throw AppError.notFound }
+            let reader = try await catalog(for: mount)
+            let rows: [MediaItem]
+            if let series = ShareCatalogID.seriesKey(forSeriesID: key) {
+                rows = await reader.seasons(seriesKey: series)
+            } else if let season = ShareCatalogID.seasonComponents(forSeasonID: key) {
+                rows = await reader.episodes(seriesKey: season.seriesKey, season: season.season)
+            } else {
+                rows = []
+            }
+            try checkCurrent(mount)
+            return rows.map { project($0, mount: mount) }
+        }
+        return try await folder(itemID, page: 0).items
     }
 
     public func items(in containerID: String, kind: MediaItemKind, page request: PageRequest) async throws -> MediaPage {
         guard request.startIndex >= 0, request.limit > 0 else { throw AppError.invalidResponse }
+        if Self.isIndexedLibrary(containerID) {
+            guard let mount = libraryMount, mount.library(accountID: accountID).id == containerID else {
+                throw AppError.notFound
+            }
+            let reader = try await catalog(for: mount)
+            let rows: [MediaItem]
+            let count: Int
+            switch mount.content {
+            case .movies:
+                rows = await reader.movies(offset: request.startIndex, limit: request.limit, sort: request.sort)
+                count = await reader.movieCount()
+            case .tvShows:
+                rows = await reader.series(in: .tv, offset: request.startIndex, limit: request.limit, sort: request.sort)
+                count = await reader.seriesCount(in: .tv)
+            }
+            try checkCurrent(mount)
+            let total = rows.isEmpty ? count : max(count, request.startIndex + rows.count)
+            return MediaPage(items: rows.map { project($0, mount: mount) }, startIndex: request.startIndex, totalCount: total)
+        }
         // The cloud API uses fixed 100-item pages. Keep raw positions even when
         // an entry has no playable video so it can't shift the next page.
         var index = request.startIndex / 100
@@ -89,17 +195,53 @@ public final class GuangyaProvider: MediaProvider, ProviderHTTPResourceResolving
     }
 
     public func playbackInfo(for itemID: String) async throws -> PlaybackRequest {
+        try await playbackInfo(for: itemID, mediaSourceID: nil, forceTranscode: false)
+    }
+
+    public func playbackInfo(for itemID: String, mediaSourceID: String?, forceTranscode: Bool) async throws -> PlaybackRequest {
+        guard !forceTranscode else { throw AppError.notFound }
         let item = try await item(id: itemID)
-        guard item.kind == .movie else { throw AppError.notFound }
+        guard item.kind == .movie || item.kind == .episode else { throw AppError.notFound }
+        let ticketItemID: String
+        let pinnedFileID: String?
+        let fileName: String
+        if itemID.hasPrefix(Self.indexItemPrefix) {
+            guard let mount = libraryMount, let key = indexID(itemID, mount: mount) else { throw AppError.notFound }
+            let reader = try await catalog(for: mount, scheduleScan: false)
+            let path: String?
+            if let mediaSourceID, !mediaSourceID.isEmpty {
+                guard item.versions.contains(where: { $0.playbackMediaSourceID == mediaSourceID }) else {
+                    throw AppError.notFound
+                }
+                path = mediaSourceID
+            } else if let movie = ShareCatalogID.movieKey(forMovieID: key) {
+                path = await reader.defaultMovieRelPath(forKey: movie)
+            } else {
+                path = ShareCatalogID.relPath(forFileID: key)
+            }
+            guard let path, let catalogCoordinator,
+                  let indexedID = await catalogCoordinator.sourceFileID(
+                    accountKey: mount.catalogKey(accountID: accountID), relativePath: path
+                  ) else { throw AppError.notFound }
+            try checkCurrent(mount)
+            let pathToken = Data(path.utf8).base64EncodedString()
+            ticketItemID = projectedID(pathToken, mount: mount)
+            pinnedFileID = indexedID
+            fileName = (path as NSString).lastPathComponent
+        } else {
+            ticketItemID = item.id
+            pinnedFileID = nil
+            fileName = item.title
+        }
         let resource = try AuthenticatedHTTPResource(pathBase: .serverRoot, path: Self.resource)
         let locator = try AuthenticatedHTTPPlaybackLocator(
             provider: kind, accountID: accountID, credentialRevision: revision,
-            itemID: item.id, deliveryMode: .directFile,
-            formatHint: MediaFormatHint(container: (item.title as NSString).pathExtension.lowercased()),
+            itemID: ticketItemID, mediaSourceID: pinnedFileID, deliveryMode: .directFile,
+            formatHint: MediaFormatHint(container: (fileName as NSString).pathExtension.lowercased()),
             resource: resource
         )
         var playback = PlaybackRequest(item: item, playbackSource: .authenticatedHTTP(locator),
-                                       sourceProvider: kind, serverName: session.server.name, sourceFileName: item.title)
+                                       sourceProvider: kind, serverName: session.server.name, sourceFileName: fileName)
         playback.suppressOrdinaryWatchReporting = true
         return playback
     }
@@ -111,10 +253,78 @@ public final class GuangyaProvider: MediaProvider, ProviderHTTPResourceResolving
 
     public func resolveHTTPPlayback(_ locator: AuthenticatedHTTPPlaybackLocator) async throws -> ResolvedHTTPPlayback {
         guard locator.provider == kind, locator.accountID == accountID, locator.credentialRevision == revision,
-              locator.purpose == .mediaStream, locator.resource.path == Self.resource,
-              try await item(id: locator.itemID).kind == .movie else { throw AppError.unauthorized }
+              locator.purpose == .mediaStream, locator.resource.path == Self.resource else {
+            throw AppError.unauthorized
+        }
+        if locator.itemID.hasPrefix(Self.indexItemPrefix) {
+            guard let mount = libraryMount,
+                  let pathToken = indexID(locator.itemID, mount: mount),
+                  let pathBytes = Data(base64Encoded: pathToken),
+                  let path = String(data: pathBytes, encoding: .utf8),
+                  let pinnedFileID = locator.mediaSourceID else { throw AppError.unauthorized }
+            _ = try await catalog(for: mount, scheduleScan: false)
+            try await checkIndexedFile(pinnedFileID, at: path, mount: mount)
+            let ticket = try await request { try await client.download(fileID: pinnedFileID) }
+            try await checkIndexedFile(pinnedFileID, at: path, mount: mount)
+            return ResolvedHTTPPlayback(url: ticket.url, headers: ticket.headers)
+        }
+        guard lock.withLock({ listedItems[locator.itemID]?.kind == .movie }) else { throw AppError.unauthorized }
         let ticket = try await request { try await client.download(fileID: locator.itemID) }
+        try Task.checkCancellation()
         return ResolvedHTTPPlayback(url: ticket.url, headers: ticket.headers)
+    }
+
+    private func checkIndexedFile(_ fileID: String, at path: String, mount: GuangyaLibraryMount) async throws {
+        let currentID = await catalogCoordinator?.sourceFileID(
+            accountKey: mount.catalogKey(accountID: accountID), relativePath: path
+        )
+        try checkCurrent(mount)
+        guard currentID?.utf8.elementsEqual(fileID.utf8) == true else { throw AppError.notFound }
+    }
+
+    private static let indexItemPrefix = "guangya-item:"
+
+    private func projectedID(_ key: String, mount: GuangyaLibraryMount) -> String {
+        Self.indexItemPrefix + mount.catalogKey(accountID: accountID) + ":" + key
+    }
+
+    private func indexID(_ id: String, mount: GuangyaLibraryMount) -> String? {
+        let prefix = projectedID("", mount: mount)
+        return id.hasPrefix(prefix) ? String(id.dropFirst(prefix.count)) : nil
+    }
+
+    private func project(_ item: MediaItem, mount: GuangyaLibraryMount) -> MediaItem {
+        var copy = item.taggingSource(accountID)
+        copy.id = projectedID(item.id, mount: mount)
+        copy.libraryID = mount.library(accountID: accountID).id
+        copy.seriesID = item.seriesID.map { projectedID($0, mount: mount) }
+        copy.seasonID = item.seasonID.map { projectedID($0, mount: mount) }
+        return copy
+    }
+
+    private func checkCurrent(_ mount: GuangyaLibraryMount) throws {
+        try Task.checkCancellation()
+        guard libraryMount == mount else { throw AppError.notFound }
+    }
+
+    private func catalog(for mount: GuangyaLibraryMount, scheduleScan: Bool = true) async throws -> any ShareCatalogReading {
+        try checkCurrent(mount)
+        guard let catalogCoordinator else { throw AppError.notFound }
+        let parent = mount.folderID == Self.rootID ? "" : mount.folderID
+        let directory = GuangyaIndexDirectory(rootID: parent) { [client, accountID] parent, page in
+            guard GuangyaLibraryMount.load(accountID: accountID) == mount else { throw CancellationError() }
+            return try await client.list(parent: parent, page: page)
+        }
+        let reader = await catalogCoordinator.catalogReader(
+            accountKey: mount.catalogKey(accountID: accountID),
+            displayName: mount.title,
+            credentialRevision: revision,
+            libraryConfiguration: mount.configuration,
+            scheduleScan: scheduleScan,
+            listDirectory: { try await directory.list($0) }
+        )
+        try checkCurrent(mount)
+        return reader
     }
 
     private func request<T: Sendable>(_ operation: () async throws -> T) async throws -> T {

@@ -570,18 +570,30 @@ final class PlozziOSAppModel {
     }
     let authenticatedHTTPResolver: ManagedAuthenticatedHTTPResolver
     let mediaShareRuntime: DefaultMediaShareRuntime
+    private(set) var guangyaLibraryMountRevision = 0
 
     @ObservationIgnored
     private lazy var mediaShareWorkScope = MediaShareWorkScopeController(
         snapshot: { [weak self] in
             guard let self else { return .paused }
-            return .resolve(
+            let authorized = isActiveProfileAuthorized && !isOfflineMode
+            let activeIDs = accountsProviders.activeAccountIDs
+            let visibility = settings.homeVisibility.visibility
+            var scope = MediaShareWorkScope.resolve(
                 profileID: profiles.activeProfileID,
-                isProfileAuthorized: isActiveProfileAuthorized && !isOfflineMode,
-                activeAccountIDs: accountsProviders.activeAccountIDs,
+                isProfileAuthorized: authorized,
+                activeAccountIDs: activeIDs,
                 accounts: accountsProviders.accounts,
-                visibility: settings.homeVisibility.visibility
+                visibility: visibility
             )
+            guard authorized else { return scope }
+            _ = guangyaLibraryMountRevision
+            for account in accountsProviders.accounts where account.server.provider == .guangya && activeIDs.contains(account.id) {
+                guard let mount = GuangyaLibraryMount.load(accountID: account.id),
+                      visibility.isEnabled("\(account.id):\(mount.library(accountID: account.id).id)") else { continue }
+                scope.accountKeys.insert(mount.catalogKey(accountID: account.id))
+            }
+            return scope
         },
         apply: { [runtime = mediaShareRuntime] scope, revision in
             await runtime.setAutomaticWorkScope(scope, revision: revision)
@@ -882,7 +894,11 @@ final class PlozziOSAppModel {
         )
         if let credentials = accountStore as? any RotatingCredentialStoring {
             registry.register(.guangya) { context in
-                GuangyaProvider(context: context, credentials: credentials)
+                GuangyaProvider(
+                    context: context,
+                    credentials: credentials,
+                    catalogCoordinator: mediaShareRuntime.fileCatalogCoordinator
+                )
             }
         }
         mediaShareRuntime.registerProvider(
@@ -1345,6 +1361,34 @@ final class PlozziOSAppModel {
 
     func rescanShare(accountID: String) {
         mediaShareRescanService.rescan(accountID: accountID)
+    }
+
+    func configureGuangyaLibrary(_ mount: GuangyaLibraryMount, provider: GuangyaProvider) async throws {
+        let generation = profiles.selectionGeneration
+        guard isCurrentGuangyaProvider(provider, generation: generation) else { throw CancellationError() }
+        let oldCatalog = try provider.configureLibrary(mount)
+        guangyaLibraryMountRevision &+= 1
+        if let oldCatalog {
+            await mediaShareRuntime.fileCatalogCoordinator.invalidate(accountKey: oldCatalog)
+        }
+        await mediaShareWorkScope.synchronize()
+        guard isCurrentGuangyaProvider(provider, generation: generation), provider.libraryMount == mount else {
+            throw CancellationError()
+        }
+        try await provider.rescanLibrary()
+        await refreshNavigationLibraries()
+    }
+
+    func rescanGuangyaLibrary(provider: GuangyaProvider) async throws {
+        guard isCurrentGuangyaProvider(provider, generation: profiles.selectionGeneration) else { throw CancellationError() }
+        try await provider.rescanLibrary()
+    }
+
+    private func isCurrentGuangyaProvider(_ provider: GuangyaProvider, generation: Int) -> Bool {
+        guard generation == profiles.selectionGeneration, isActiveProfileAuthorized, !isOfflineMode,
+              let accountID = provider.rootLibrary.sourceAccountID,
+              accountsProviders.activeAccountIDs.contains(accountID) else { return false }
+        return accountsProviders.provider(forAccountID: accountID) as? GuangyaProvider === provider
     }
 
     private func observeApplicationScenes() {
@@ -3695,6 +3739,12 @@ final class PlozziOSAppModel {
             }
             if let removedAccount {
                 mediaShareAccountService.retireCredential(for: removedAccount)
+                if removedAccount.server.provider == .guangya, let mount = GuangyaLibraryMount.load(accountID: id) {
+                    try GuangyaLibraryMount.save(nil, accountID: id)
+                    guangyaLibraryMountRevision &+= 1
+                    let coordinator = mediaShareRuntime.fileCatalogCoordinator
+                    Task { await coordinator.invalidate(accountKey: mount.catalogKey(accountID: id)) }
+                }
             }
             if let shareAccountKey {
                 mediaShareAccountService.invalidate(shareAccountKey: shareAccountKey)

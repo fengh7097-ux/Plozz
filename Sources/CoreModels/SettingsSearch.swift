@@ -459,6 +459,8 @@ public enum SettingsSearchCatalog {
               keywords: "shazam music song soundtrack what song is playing apple music"),
         .init("read-ahead", page: .playback, title: "Video buffer",
               keywords: "buffering streaming cache ahead slow network stuttering loading memory"),
+        .init("guangya-disk-cache", page: .playback, title: .verbatim("光鸭磁盘预读"),
+              keywords: "光鸭 网盘 磁盘 预读 缓存 guangya disk cache", platform: .mobile),
         .init("video-upscaling", page: .playback, title: "Video upscaling",
               keywords: "picture resolution SDR automatic standard animation anime4k super resolution metalfx"),
         .init("live-buffer", page: .playback, title: "Live TV buffer",

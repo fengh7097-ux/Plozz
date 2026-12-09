@@ -222,6 +222,11 @@ struct PlozziOSLibraryGridView: View {
     /// carries it explicitly, like every other dependency on this route.
     private let scanStatus: ShareScanStatusModel?
     private let isCombinedLibrary: Bool
+    private let catalogStatusID: String?
+
+    private var indexStatusID: String? {
+        catalogStatusID ?? (viewModel.isMediaShare ? viewModel.sourceServerID : nil)
+    }
 
     init(
         viewModel: LibraryBrowseViewModel,
@@ -229,7 +234,8 @@ struct PlozziOSLibraryGridView: View {
         provider: any MediaProvider,
         settings: PlozziOSSettingsModel,
         scanStatus: ShareScanStatusModel? = nil,
-        isCombinedLibrary: Bool = false
+        isCombinedLibrary: Bool = false,
+        catalogStatusID: String? = nil
     ) {
         _viewModel = State(initialValue: viewModel)
         self.title = title
@@ -237,6 +243,7 @@ struct PlozziOSLibraryGridView: View {
         self.settings = settings
         self.scanStatus = scanStatus
         self.isCombinedLibrary = isCombinedLibrary
+        self.catalogStatusID = catalogStatusID
     }
 
     var body: some View {
@@ -344,10 +351,11 @@ struct PlozziOSLibraryGridView: View {
         .onDisappear { viewModel.cancelPendingQuery() }
         .plozziOSLibraryDestination(appModel: appModel)
         .background {
-            if viewModel.isMediaShare {
+            if let indexStatusID {
                 ShareCatalogRefreshObserver(
-                    shareID: viewModel.sourceServerID,
-                    status: scanStatus
+                    shareID: indexStatusID,
+                    status: scanStatus,
+                    refreshAfterEnrichment: catalogStatusID != nil
                 ) {
                     await viewModel.refreshAfterCatalogChange()
                 }
@@ -534,10 +542,10 @@ struct PlozziOSLibraryGridView: View {
     /// inset. Matches the tvOS treatment exactly.
     @ViewBuilder
     private var scanBanner: some View {
-        if viewModel.isMediaShare {
+        if let indexStatusID {
             ShareScanProgressBanner(
                 status: scanStatus,
-                shareID: viewModel.sourceServerID
+                shareID: indexStatusID
             )
             .padding(.horizontal, horizontalInset)
         }

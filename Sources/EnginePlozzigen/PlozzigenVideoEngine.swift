@@ -233,7 +233,8 @@ public final class PlozzigenVideoEngine: VideoEngine, LiveChannelEngine {
             ? max(0, buffered - position) : nil
         let audioPipeline = engine.activeAudioDecoder
         let cache = engine.isSessionReady
-            ? engine.softwareReadAheadStatus.map(Self.packetCacheTelemetry)
+            ? sourceDiskCache
+                ?? engine.softwareReadAheadStatus.map(Self.packetCacheTelemetry)
                 ?? Self.sessionCacheTelemetry(engine.diagnostics.sessionCacheStatus) : nil
         guard t != nil || bufferAhead != nil || audioPipeline != nil || cache != nil else { return nil }
         return EngineLiveTelemetry(
@@ -247,6 +248,19 @@ public final class PlozzigenVideoEngine: VideoEngine, LiveChannelEngine {
                 ? Self.playbackStatistics(t, route: engine.videoRoute, decoder: engine.activeVideoDecoder) : nil,
             audioDelivery: engine.isSessionReady ? Self.playbackAudioDelivery(engine.audioDelivery) : nil
         )
+    }
+
+    private var sourceDiskCache: EngineSessionCache? {
+        #if os(iOS)
+        engine.sourceDiskReadAheadStatus.map {
+            EngineSessionCache(
+                residentBytes: $0.residentBytes, effectiveBudgetBytes: $0.effectiveBudgetBytes,
+                sourceAheadBytes: $0.aheadBytes
+            )
+        }
+        #else
+        nil
+        #endif
     }
 
     nonisolated static func playbackStatistics(
@@ -912,6 +926,11 @@ public final class PlozzigenVideoEngine: VideoEngine, LiveChannelEngine {
                     let resource = try await authenticatedHTTPResolver.resolveForPlayback(locator)
                     resolvedURL = resource.url
                     options.httpHeaders.merge(resource.headers) { _, source in source }
+                    #if os(iOS)
+                    if locator.provider == .guangya, locator.deliveryMode == .directFile {
+                        options.sourceDiskReadAheadBytes = GuangyaDiskCacheLimit.load().byteCount
+                    }
+                    #endif
                 } else {
                     resolvedURL = request.streamURL
                         ?? source?.publicURL
@@ -2619,7 +2638,7 @@ public final class PlozzigenVideoEngine: VideoEngine, LiveChannelEngine {
         let active = engine.activeAudioTrackIndex.flatMap { id in
             audioTracks.first { $0.id == id }
         }
-        HandoffDiagnostics.emit(Self.pipelineDiagnosticLine(
+        let line = Self.pipelineDiagnosticLine(
             telemetry: telemetry,
             instance: String(outputLoadGeneration.uuidString.prefix(8)),
             phase: phase,
@@ -2629,7 +2648,13 @@ public final class PlozzigenVideoEngine: VideoEngine, LiveChannelEngine {
             audio: active,
             audioDelivery: engine.audioDelivery.rawValue,
             subtitleID: engine.activeSubtitleTrackIndex
-        ))
+        )
+        if let disk = sourceDiskCache, let ahead = disk.sourceAheadBytes {
+            HandoffDiagnostics.emit(line + " diskAheadBytes=\(ahead) diskResidentBytes=\(disk.residentBytes)"
+                + " diskBudgetBytes=\(disk.effectiveBudgetBytes)")
+        } else {
+            HandoffDiagnostics.emit(line)
+        }
     }
 
     nonisolated static func pipelineDiagnosticLine(

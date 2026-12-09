@@ -95,7 +95,7 @@ struct PlozziOSLibraryDestinationView: View {
     }
 
     var body: some View {
-        if let guangya = provider as? GuangyaProvider {
+        if let guangya = provider as? GuangyaProvider, !GuangyaProvider.isIndexedLibrary(route.containerID) {
             GuangyaFolderView(appModel: appModel, provider: guangya, route: route, title: title)
         } else if let provider {
             PlozziOSLibraryGridView(
@@ -111,7 +111,8 @@ struct PlozziOSLibraryDestinationView: View {
                 title: title,
                 provider: provider,
                 settings: appModel.settings,
-                scanStatus: appModel.shareScanStatus
+                scanStatus: appModel.shareScanStatus,
+                catalogStatusID: (provider as? GuangyaProvider)?.catalogStatusID(for: route.containerID)
             )
         } else {
             ContentUnavailableView(

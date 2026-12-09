@@ -40,6 +40,7 @@ final class ShareCatalogRuntime {
     // MARK: Stable identity (created once; survives credential rotation)
 
     let store: ShareCatalogStore
+    let requiresActiveProfile: Bool
     let pacer: ShareScanPacer
     /// The per-account I/O arbiter. Created eagerly with the runtime so an arbiter
     /// exists **iff** a live runtime exists — this is what closes the lazy-create
@@ -91,8 +92,14 @@ final class ShareCatalogRuntime {
     private(set) var phase: Phase = .active
     var isActive: Bool { phase == .active }
 
-    init(store: ShareCatalogStore, pacer: ShareScanPacer, arbiter: MediaIOArbiter) {
+    init(
+        store: ShareCatalogStore,
+        pacer: ShareScanPacer,
+        arbiter: MediaIOArbiter,
+        requiresActiveProfile: Bool = false
+    ) {
         self.store = store
+        self.requiresActiveProfile = requiresActiveProfile
         self.pacer = pacer
         self.arbiter = arbiter
     }

@@ -16,6 +16,15 @@ struct GuangyaFolderView: View {
     @State private var hasMore = false
     @State private var errorText: String?
     @State private var playback: PlozziOSPlaybackRequest?
+    @State private var showsLibraryTypes = false
+    @State private var changingLibrary = false
+    @State private var libraryError: String?
+
+    private var mountedLibrary: MediaLibrary? {
+        _ = appModel.guangyaLibraryMountRevision
+        guard let accountID = provider.rootLibrary.sourceAccountID else { return nil }
+        return provider.libraryMount?.library(accountID: accountID)
+    }
 
     private var sourceIsCurrent: Bool {
         guard appModel.isActiveProfileAuthorized, !appModel.isOfflineMode,
@@ -26,6 +35,35 @@ struct GuangyaFolderView: View {
     var body: some View {
         ScrollView {
             if sourceIsCurrent {
+                SettingsSectionGroup("Libraries") {
+                    if let mountedLibrary {
+                        NavigationLink(value: PlozziOSLibraryRoute(
+                            library: mountedLibrary, accountID: mountedLibrary.sourceAccountID
+                        )) {
+                            Label { Text(verbatim: mountedLibrary.title) } icon: { Image(systemName: "rectangle.stack") }
+                        }
+                        .settingsActionRow()
+                        if let statusID = provider.catalogStatusID(for: mountedLibrary.id) {
+                            ShareScanProgressBanner(status: appModel.shareScanStatus, shareID: statusID)
+                        }
+                        Button {
+                            updateLibrary { try await appModel.rescanGuangyaLibrary(provider: provider) }
+                        } label: {
+                            Label("Scan Now", systemImage: "arrow.clockwise")
+                        }
+                        .settingsActionRow()
+                        .disabled(changingLibrary)
+                    }
+                    Button {
+                        showsLibraryTypes = true
+                    } label: {
+                        Label("Use This Folder", systemImage: "folder.badge.plus")
+                    }
+                    .settingsActionRow()
+                    .disabled(changingLibrary)
+                    if changingLibrary { ProgressView() }
+                    if let libraryError { InlineErrorMessage(Text(verbatim: libraryError)) }
+                }
                 SettingsSectionGroup {
                     ForEach(items) { item in
                         if item.kind == .folder {
@@ -64,6 +102,10 @@ struct GuangyaFolderView: View {
         .settingsPageSurface(horizontalInset: 20)
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
+        .confirmationDialog("Libraries", isPresented: $showsLibraryTypes, titleVisibility: .visible) {
+            Button("Movies") { chooseLibrary(.movies) }
+            Button("TV Shows") { chooseLibrary(.tvShows) }
+        }
         .task(id: Fetch(page: page, reload: reload)) { await readPage(page) }
         .onChange(of: sourceIsCurrent) { _, current in
             if !current { playback = nil }
@@ -72,6 +114,31 @@ struct GuangyaFolderView: View {
                              versionSelectionMode: appModel.settings.playback.settings.versionSelectionMode) { request, orientation in
             if sourceIsCurrent {
                 PlozziOSPlayerView(request: request, provider: provider, orientation: orientation)
+            }
+        }
+    }
+
+    private func chooseLibrary(_ content: GuangyaLibraryMount.Content) {
+        let libraryTitle: String
+        if route.containerID == GuangyaProvider.rootID {
+            libraryTitle = content == .movies ? String(localized: "Movies") : String(localized: "TV Shows")
+        } else {
+            libraryTitle = title
+        }
+        let mount = GuangyaLibraryMount(folderID: route.containerID, title: libraryTitle, content: content)
+        updateLibrary { try await appModel.configureGuangyaLibrary(mount, provider: provider) }
+    }
+
+    private func updateLibrary(_ action: @escaping @MainActor () async throws -> Void) {
+        guard sourceIsCurrent, !changingLibrary else { return }
+        changingLibrary = true
+        libraryError = nil
+        Task { @MainActor in
+            defer { changingLibrary = false }
+            do { try await action() }
+            catch is CancellationError { return }
+            catch {
+                if sourceIsCurrent { libraryError = error.localizedDescription }
             }
         }
     }

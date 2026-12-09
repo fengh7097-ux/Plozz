@@ -456,14 +456,19 @@ private struct PlozziOSCanonicalItemDetailView: View {
                         if presentation.canRequestSeasons, !presentation.showsHeroRequest(hasPlayAction: seriesPlayTarget != nil) {
                             seasonRequestToolbarButton(for: detail)
                         }
-                        Button {
-                            seasonSheet = .downloads
-                        } label: {
-                            Image(systemName: "arrow.down.circle")
+                        let source = seriesPlayTarget.map { playbackItem(for: $0) } ?? detail.item
+                        if supportsDetailDownloads(for: source) {
+                            Button {
+                                seasonSheet = .downloads
+                            } label: {
+                                Image(systemName: "arrow.down.circle")
+                            }
+                            .accessibilityLabel("Downloads")
                         }
-                        .accessibilityLabel("Downloads")
                     }
-                    if let downloadItem = detailPlayableItem(for: detail.item), !downloadItem.opensExternalSource {
+                    let downloadItem = detailPlayableItem(for: detail.item)
+                    if let downloadItem = downloadItem, !downloadItem.opensExternalSource,
+                       supportsDetailDownloads(for: downloadItem) {
                         let options = detailPlaybackOptions(for: detail.item)
                         PlozziOSDetailDownloadButton(
                             downloadItem: downloadItem,
@@ -476,11 +481,11 @@ private struct PlozziOSCanonicalItemDetailView: View {
                         )
                         // Recreate download state when the selected server, item or version changes.
                         .id("\(downloadItem.sourceAccountID ?? "")|\(downloadItem.id)|\(downloadItem.selectedVersionID ?? "")")
-                    } else if detail.item.kind == .movie {
+                    } else if detail.item.kind == .movie, supportsDetailDownloads(for: downloadItem ?? detail.item) {
                         Button { seasonSheet = .downloads } label: { Image(systemName: "arrow.down.circle") }
                             .accessibilityLabel("Downloads")
                     }
-                } else if openingKind == .movie || openingKind == .series {
+                } else if (openingKind == .movie || openingKind == .series) && originProvider?.kind != .guangya {
                     Button("Downloads", systemImage: "arrow.down.circle") {}.disabled(true)
                 }
             }
@@ -1091,6 +1096,13 @@ private struct PlozziOSCanonicalItemDetailView: View {
             versions: selection.versions,
             selectedVersionID: selection.selectedVersionID
         )
+    }
+
+    private func supportsDetailDownloads(for item: MediaItem) -> Bool {
+        let providerKind = item.sourceAccountID.flatMap { accountID in
+            appModel.accounts.first { $0.id == accountID }?.server.provider
+        } ?? originProvider?.kind
+        return providerKind != .guangya
     }
 
     private func detailPlayableItem(for item: MediaItem) -> MediaItem? {

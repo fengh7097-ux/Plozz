@@ -1367,8 +1367,9 @@ public final class PlozzigenVideoEngine: VideoEngine, LiveChannelEngine {
             readAhead: readAhead
         )
         #if os(iOS)
-        // Custom SMB/WebDAV/disc readers do not have an HTTP source-byte window.
-        options.softwareVODPacketReadAheadEnabled = request.playbackSource?.requiresNetworkFileResolver == true
+        // Scheduled channels and custom readers keep their transport-specific packet queue.
+        options.softwareVODPacketReadAheadEnabled = request.isScheduledLibraryChannel
+            || request.playbackSource?.requiresNetworkFileResolver == true
         #endif
         return options
     }
@@ -2779,7 +2780,13 @@ public final class PlozzigenVideoEngine: VideoEngine, LiveChannelEngine {
         engine.diagnostics.$liveTelemetry
             .receive(on: DispatchQueue.main)
             .sink { [weak self] telemetry in
-                guard let self, let telemetry, self.engine.liveTelemetry == telemetry else { return }
+                guard let self, self.engine.liveTelemetry == telemetry else { return }
+                guard let telemetry else {
+                    #if os(iOS)
+                    self.resetSourceDiskTimeline()
+                    #endif
+                    return
+                }
                 #if os(iOS)
                 self.refreshSourceDiskTimeline()
                 #endif

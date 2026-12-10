@@ -25,12 +25,16 @@ final class PlozzigenReadAheadTests: XCTestCase {
     #if os(iOS)
     func testIOSLoadLeavesForwardFillingToTheOriginalByteStore() throws {
         let engine = try PlozzigenVideoEngine(readAheadPreference: { .maximumAvailable })
-        let options = engine.onDemandLoadOptions(
-            for: PlaybackRequest(item: item, streamURL: remoteURL)
-        )
+        var request = PlaybackRequest(item: item, streamURL: remoteURL)
+        request.suppressOrdinaryWatchReporting = true
+        XCTAssertTrue(request.permitsSourceDiskReadAhead(at: remoteURL))
+        let options = engine.onDemandLoadOptions(for: request)
         XCTAssertFalse(options.softwareVODPacketReadAheadEnabled)
         XCTAssertNil(options.forwardBufferSegments)
         XCTAssertNil(options.sessionCacheByteBudget)
+        request.isScheduledLibraryChannel = true
+        XCTAssertFalse(request.permitsSourceDiskReadAhead(at: remoteURL))
+        XCTAssertTrue(engine.onDemandLoadOptions(for: request).softwareVODPacketReadAheadEnabled)
     }
     #else
     func testEachNewLoadReadsCurrentDevicePreferenceAndKeepsPriorOptionsUnchanged() throws {

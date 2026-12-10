@@ -376,6 +376,7 @@ public struct PlaybackRequest: Hashable, Sendable {
     /// Library channels own a separate interval-based reporting path; accidental
     /// use in the ordinary reporter must still fail closed.
     public var suppressOrdinaryWatchReporting: Bool = false
+    public var isScheduledLibraryChannel: Bool = false
     /// Set only for opt-in mobile streaming. Never reinterpret a constrained
     /// server rendition through an original-file or local-remux fallback.
     public var streamingOptions: StreamingPlaybackOptions?
@@ -596,7 +597,7 @@ public struct PlaybackRequest: Hashable, Sendable {
     /// Only file-shaped on-demand requests can use independent original-byte read-ahead.
     /// The transport still verifies seeking and representation identity before storing bytes.
     public var permitsSourceDiskReadAhead: Bool {
-        guard !isManifestStream, !isTranscoding, externalAudioURL == nil,
+        guard !isScheduledLibraryChannel, !isManifestStream, !isTranscoding, externalAudioURL == nil,
               playbackSource?.requiresNetworkFileResolver != true else { return false }
         if case .authenticatedHTTP(let locator) = playbackSource {
             return locator.deliveryMode == .directFile

@@ -545,6 +545,7 @@ public final class LibraryChannelPlaybackSession {
             }
             resolved.startPosition = slot.offset(at: target)
             resolved.suppressOrdinaryWatchReporting = true
+            resolved.isScheduledLibraryChannel = true
             request = resolved
             playbackLease = pendingLease
             pendingLease = nil

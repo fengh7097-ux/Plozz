@@ -1,0 +1,16 @@
+name: Playback and library regression checks
+on:
+  push:
+    branches: [codex/verify-playback-library]
+permissions:
+  contents: read
+jobs:
+  app-tests:
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Check playback recovery, cloud library selection and TMDB matching
+        run: tools/run-tests.sh FeaturePlaybackTests ProviderGuangyaTests FeatureHomeTests AppRuntimeTests MetadataKitTests ProviderShareTests

@@ -1,0 +1,16 @@
+name: Guangya iOS probe verification
+on:
+  push:
+    branches: [codex/verify-guangya-range]
+permissions:
+  contents: read
+jobs:
+  range-probe:
+    runs-on: xcode-27
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Verify matching authenticated download ranges
+        run: xcrun swift test --filter 'HTTPRangeThroughputProbeTests'

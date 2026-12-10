@@ -7,6 +7,7 @@ import FeatureHomeCore
 import FeaturePlayback
 import MediaDownloads
 import MetadataKit
+import ProviderGuangya
 import SeerService
 import SwiftUI
 
@@ -266,6 +267,13 @@ final class PlozziOSDetailScheduleReplay {
     }
 }
 
+private struct PlozziOSDetailMetadataMatch: Identifiable {
+    let id = UUID()
+    let item: MediaItem
+    let provider: GuangyaProvider
+    let scope: String
+}
+
 private struct PlozziOSCanonicalItemDetailView: View {
     @Environment(\.plozziOSUsesVerticalToolbar) private var usesVerticalToolbar
     @Environment(\.plozziOSHeroContainerHeight) private var heroContainerHeight
@@ -315,6 +323,8 @@ private struct PlozziOSCanonicalItemDetailView: View {
     @State private var sourceOverride: String?
     @State private var versionOverride: String?
     @State private var seasonSheet: PlozziOSSeasonPickerMode?
+    @State private var metadataMatch: PlozziOSDetailMetadataMatch?
+    @State private var metadataMatchRevision = 0
     @State private var heroPullDistance: CGFloat = 0
     /// True for the duration of a native edge back-swipe. A small vertical
     /// component of that pan used to reach the scroll view and stretch the hero
@@ -384,7 +394,7 @@ private struct PlozziOSCanonicalItemDetailView: View {
 
     private var contentRefreshSurfaceIsVisible: Bool {
         guard isPageVisible, playbackRequest == nil, pendingResumeRequest == nil,
-              seasonSheet == nil,
+              seasonSheet == nil, metadataMatch == nil,
               let kind = viewModel.state.value?.item.kind else { return false }
         switch kind {
         case .series, .episode, .movie, .video: return true
@@ -420,6 +430,10 @@ private struct PlozziOSCanonicalItemDetailView: View {
         .artworkGradientBackground(scope: ObjectIdentifier(viewModel), isVisible: isPageVisible)
         .task(id: appModel.settings.heroBackground.settings.trailerSources) {
             await viewModel.refreshTrailerPolicy()
+        }
+        .task(id: metadataMatchRevision) {
+            guard metadataMatchRevision > 0 else { return }
+            await viewModel.reload()
         }
         .background(palette.backgroundBase.ignoresSafeArea())
         .onAppear {
@@ -529,6 +543,26 @@ private struct PlozziOSCanonicalItemDetailView: View {
                     }
                     .modifier(requestPresentation(inRequestSheet: true))
                 }
+            }
+        }
+        .plozzSheet(item: $metadataMatch) { match in
+            PlozziOSGuangyaMetadataPicker(
+                target: match.item,
+                provider: match.provider,
+                isCurrent: { [appModel] in
+                    appModel.navigationLibrariesScopeKey == match.scope
+                        && !appModel.profiles.activeProfile.isKids && appModel.allowsHomeContentAccess
+                        && (appModel.provider(for: match.item) as? GuangyaProvider) === match.provider
+                },
+                onApplied: {
+                    metadataMatchRevision += 1
+                    metadataMatch = nil
+                }
+            )
+        }
+        .onChange(of: appModel.navigationLibrariesScopeKey) {
+            if metadataMatch?.scope != appModel.navigationLibrariesScopeKey {
+                metadataMatch = nil
             }
         }
         .onChange(of: seasonSheet) { _, mode in
@@ -668,11 +702,11 @@ private struct PlozziOSCanonicalItemDetailView: View {
                 AnyView(PlozziOSDetailHeroSection(
                     item: heroTarget,
                     backdropItem: detail.item,
-                    seedArtwork: openingArtwork?.image(
+                    seedArtwork: metadataMatchRevision == 0 ? openingArtwork?.image(
                         for: detail.item, profileID: appModel.profiles.activeProfileID,
                         policy: artworkPolicy.forPlacement(rootPresentation.artworkPlacement),
                         style: heroStyle
-                    ),
+                    ) : nil,
                     playableItem: playableHeroTarget,
                     showsPlayPlaceholder: showsPlayPlaceholder,
                     onRetryPlaybackInventory: viewModel.hasNoPlaybackStreams(for: versionTarget) ? {
@@ -723,6 +757,7 @@ private struct PlozziOSCanonicalItemDetailView: View {
                     // a way over to its show.
                     offersParentNavigation: showsEpisodeSubjectHero(detail.item),
                     presentsEpisodeStill: showsEpisodeSubjectHero(detail.item),
+                    onMatchMetadata: metadataMatchAction(for: detail.item),
                     pullDistance: heroPullDistance
                 )
                 .environment(\.plozzArtworkSourceReady, viewModel.artworkSourceIsReady)
@@ -730,9 +765,9 @@ private struct PlozziOSCanonicalItemDetailView: View {
                 .onChange(of: detail.upcomingSchedule, initial: true) { _, record in
                     appModel.detailSchedules.remember(record, for: detail.item, scope: detailScheduleScope)
                 }
-                .environment(\.openingHeroLogo, openingArtwork?.logo(
+                .environment(\.openingHeroLogo, metadataMatchRevision == 0 ? openingArtwork?.logo(
                     for: detail.item, profileID: appModel.profiles.activeProfileID
-                )))
+                ) : nil))
 
                 if detail.item.kind == .series, !isDiscoveryItem {
                     AnyView(PlozziOSInlineSeriesBrowser(
@@ -855,6 +890,17 @@ private struct PlozziOSCanonicalItemDetailView: View {
         .onReceive(NotificationCenter.default.publisher(for: .mediaItemDidMutate)) { note in
             guard let mutation = MediaItemMutation.from(note) else { return }
             viewModel.applyWatchedState(mutation)
+        }
+    }
+
+    private func metadataMatchAction(for item: MediaItem) -> (() -> Void)? {
+        guard appModel.allowsHomeContentAccess, !appModel.profiles.activeProfile.isKids, !appModel.isOfflineMode,
+              let provider = appModel.provider(for: item) as? GuangyaProvider,
+              provider.supportsManualMetadataMatch(for: item) else { return nil }
+        return {
+            metadataMatch = PlozziOSDetailMetadataMatch(
+                item: item, provider: provider, scope: appModel.navigationLibrariesScopeKey
+            )
         }
     }
 

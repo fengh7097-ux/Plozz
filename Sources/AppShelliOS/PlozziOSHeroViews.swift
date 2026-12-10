@@ -604,6 +604,7 @@ struct PlozziOSDetailHeroSection: View {
     var offersParentNavigation: Bool = false
     /// Forwarded to the action row — see `presentsEpisodeStill` there.
     var presentsEpisodeStill: Bool = false
+    var onMatchMetadata: (() -> Void)? = nil
     var pullDistance: CGFloat = 0
 
     var body: some View {
@@ -660,7 +661,8 @@ struct PlozziOSDetailHeroSection: View {
                 onPlayTrailer: onPlayTrailer,
                 heroRequest: heroRequest,
                 offersParentNavigation: offersParentNavigation,
-                presentsEpisodeStill: presentsEpisodeStill
+                presentsEpisodeStill: presentsEpisodeStill,
+                onMatchMetadata: onMatchMetadata
             )
         }
         .environment(\.plozziOSHeroLogoSize, appModel.settings.detailPage.settings.logoSize)
@@ -2517,6 +2519,7 @@ struct PlozziOSDetailHeroForeground: View {
     /// its details, with the show named in a breadcrumb rather than a wordmark.
     /// See `DetailHeroView.presentsEpisodeStill` for the reasoning.
     var presentsEpisodeStill: Bool = false
+    var onMatchMetadata: (() -> Void)? = nil
     @Environment(\.mediaItemNavigator) private var navigator
 
     private struct ActionEntry: Identifiable {
@@ -2802,7 +2805,7 @@ struct PlozziOSDetailHeroForeground: View {
             ForEach(inline) { extra in
                 inlineExtraButton(extra)
             }
-            if hasSourceVersionOptions || !menu.isEmpty || fileBrowserAction != nil {
+            if hasSourceVersionOptions || !menu.isEmpty || fileBrowserAction != nil || onMatchMetadata != nil {
                 sourceVersionMenuButton(actions: menu, fileBrowserAction: fileBrowserAction)
             }
         }
@@ -2817,12 +2820,12 @@ struct PlozziOSDetailHeroForeground: View {
         ) {
             playActionButton(wrapsText: true)
             heroRequestButton
-            if !extras.isEmpty || hasSourceVersionOptions || fileBrowserAction != nil {
+            if !extras.isEmpty || hasSourceVersionOptions || fileBrowserAction != nil || onMatchMetadata != nil {
                 WrappingHStackLayout(alignment: style == .compactPortrait ? .center : .leading) {
                     ForEach(extras) { extra in
                         inlineExtraButton(extra)
                     }
-                    if hasSourceVersionOptions || fileBrowserAction != nil {
+                    if hasSourceVersionOptions || fileBrowserAction != nil || onMatchMetadata != nil {
                         sourceVersionMenuButton(actions: [], fileBrowserAction: fileBrowserAction)
                     }
                 }
@@ -2970,7 +2973,9 @@ struct PlozziOSDetailHeroForeground: View {
                     title: entry.action.title,
                     systemImage: entry.action.systemImage
                 )]
-            } ?? [])
+            } ?? []) + (onMatchMetadata == nil ? [] : [
+                PlaybackSourceMenuAction(id: "match-tmdb", title: "Match TMDB", systemImage: "magnifyingglass")
+            ])
         ) {
             Image(systemName: "ellipsis")
                 .font(.headline.weight(.bold))
@@ -3004,6 +3009,10 @@ struct PlozziOSDetailHeroForeground: View {
     }
 
     private func performCompactPanelAction(_ id: String) {
+        if id == "match-tmdb" {
+            onMatchMetadata?()
+            return
+        }
         let entries = actions
         if id == "media.browseFiles", let fileBrowserAction = entries.first(where: { $0.action == .browseFiles }) {
             perform(fileBrowserAction)
@@ -3060,6 +3069,9 @@ struct PlozziOSDetailHeroForeground: View {
                 // catalog key that every language then had to "translate".
                 entry.action.accessibilityState.map(Text.init) ?? Text(verbatim: "")
             )
+        }
+        if let onMatchMetadata {
+            Button("Match TMDB", systemImage: "magnifyingglass", action: onMatchMetadata)
         }
         sourceVersionMenuActions
     }

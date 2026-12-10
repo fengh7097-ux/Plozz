@@ -367,6 +367,9 @@ public final class PlayerViewModel {
     @ObservationIgnored private var diagnosticFirstFrameAttempt: UUID?
     @ObservationIgnored private var diagnosticServerAttempts: [String: UUID] = [:]
     @ObservationIgnored private let diagnosticJournal: PlaybackDiagnosticJournal
+    #if os(iOS)
+    @ObservationIgnored private var preservedPlaybackSourceReport: String?
+    #endif
     /// The chosen `MediaVersion.id` (Jellyfin `MediaSourceId` / Plex `Media` id)
     /// to play when the title has multiple versions; `nil` plays the default.
     private let mediaSourceID: String?
@@ -1971,6 +1974,9 @@ public final class PlayerViewModel {
         subtitleOverlay.cancelAll()
         // Stop the old byte stream immediately, especially when leaving Wi-Fi.
         stopSongWatch()
+        #if os(iOS)
+        preservePlaybackSourceDiagnostics()
+        #endif
         engine.stop()
         streamingSwitchTask = Task { @MainActor [self] in
             await maintenance?.value
@@ -3061,6 +3067,9 @@ public final class PlayerViewModel {
         stopSongWatch()
         endTemporarySpeedBoost()
         let suspendedPosition = foregroundReload.preservedPosition
+        #if os(iOS)
+        preservePlaybackSourceDiagnostics()
+        #endif
         recordPlayback(.stopped, stopReason: .requested,
                        position: engine.isPlaybackPositionReady ? engine.currentTime : nil,
                        pipeline: request == nil ? nil : PlaybackPipelineSnapshot(engine.liveTelemetry))
@@ -3177,6 +3186,26 @@ public final class PlayerViewModel {
     public var diagnosticsPlayer: AVPlayer? { player ?? engine.nowPlayingPlayer }
 
     #if os(iOS)
+    func playbackSourceDiagnosticReport() -> String {
+        if engine.status == .idle, let preservedPlaybackSourceReport { return preservedPlaybackSourceReport }
+        let phaseCode: String
+        switch phase {
+        case .ready: phaseCode = engine.isPaused ? "paused" : "playing"
+        case .loading: phaseCode = "loading"
+        case .failed: phaseCode = "failed"
+        }
+        return PlaybackSourceDiagnostics.report(
+            provider: provider.kind, engineKind: currentEngineKind,
+            phase: diagnosticPhase?.rawValue ?? phaseCode, engine: engine
+        )
+    }
+
+    private func preservePlaybackSourceDiagnostics() {
+        let report = playbackSourceDiagnosticReport()
+        preservedPlaybackSourceReport = report
+        PlaybackSourceDiagnostics.preserve(report, startedAt: diagnosticStartedAt)
+    }
+
     /// The active engine when it can present Picture in Picture, else nil.
     /// Re-read after an engine hand-off: routing can swap engines mid-session,
     /// and a PiP controller bound to the previous one presents nothing.
@@ -3764,6 +3793,9 @@ extension PlayerViewModel: EngineHandoffCoordinatorHost {
             progressReporter.cancel()
             seekCoordinator.cancelAll()
             subtitleOverlay.cancelAll()
+            #if os(iOS)
+            preservePlaybackSourceDiagnostics()
+            #endif
             engine.stop()
         }
         self.phase = phase
@@ -3802,6 +3834,9 @@ extension PlayerViewModel: EngineHandoffCoordinatorHost {
         diagnosticStartedAt = ProcessInfo.processInfo.systemUptime
         diagnosticFailure = nil
         diagnosticPhase = nil
+        #if os(iOS)
+        preservedPlaybackSourceReport = nil
+        #endif
     }
 
     private func recordPlayback(

@@ -10,12 +10,13 @@ public struct UpcomingFeedSnapshot: Sendable {
     public var requestsFailed: Bool
     public var failedTitleInterests: [String: Set<UpcomingInterest>]
     public var failedEpisodeStateTitles: Set<String>
+    public var hasTrackedTitles: Bool
 
     public init(
         releases: [UpcomingRelease] = [], failedSourceCount: Int = 0,
         failedAccountIDs: Set<String> = [], requestsFailed: Bool = false,
         failedTitleInterests: [String: Set<UpcomingInterest>] = [:],
-        failedEpisodeStateTitles: Set<String> = []
+        failedEpisodeStateTitles: Set<String> = [], hasTrackedTitles: Bool = false
     ) {
         self.releases = releases
         self.failedSourceCount = failedSourceCount
@@ -23,6 +24,7 @@ public struct UpcomingFeedSnapshot: Sendable {
         self.requestsFailed = requestsFailed
         self.failedTitleInterests = failedTitleInterests
         self.failedEpisodeStateTitles = failedEpisodeStateTitles
+        self.hasTrackedTitles = hasTrackedTitles || !releases.isEmpty
     }
 }
 
@@ -32,6 +34,7 @@ public final class UpcomingFeedModel {
     public private(set) var releases: [UpcomingRelease] = []
     public private(set) var isLoading = false
     public private(set) var failedSourceCount = 0
+    public private(set) var hasTrackedTitles: Bool?
     public private(set) var scopeKey: String?
     public var filters = UpcomingFilters()
     public private(set) var hiddenTitles = Set<String>()
@@ -135,6 +138,7 @@ public final class UpcomingFeedModel {
         refreshedAt = nil
         isLoading = false
         failedSourceCount = 0
+        hasTrackedTitles = nil
         filters = UpcomingFilters()
         hiddenTitles = []
         lastHiddenTitle = nil
@@ -214,7 +218,8 @@ public final class UpcomingFeedModel {
                             return release
                         }
                         self.failedSourceCount = cached.failedSourceCount
-                        if self.refreshRevision == revision, revision == 0, !force {
+                        self.hasTrackedTitles = cached.hasTrackedTitles ?? (items.isEmpty ? nil : true)
+                        if self.hasTrackedTitles != nil, self.refreshRevision == revision, revision == 0, !force {
                             self.refreshedAt = cached.savedAt
                             if !self.needsRefresh() { return }
                         }
@@ -268,10 +273,12 @@ public final class UpcomingFeedModel {
                 }
                 self.releases = UpcomingReleaseBuilder.merging(refreshed)
                 self.failedSourceCount = snapshot.failedSourceCount
+                self.hasTrackedTitles = snapshot.hasTrackedTitles
                 self.refreshedAt = self.refreshRevision == revision ? Date() : nil
                 if self.refreshRevision == revision, let cacheScope, let cache = self.cache {
                     await cache.save(
                         releases: self.releases, failedSourceCount: self.failedSourceCount,
+                        hasTrackedTitles: snapshot.hasTrackedTitles,
                         scope: cacheScope, namespace: namespace, savedAt: Date()
                     )
                 }

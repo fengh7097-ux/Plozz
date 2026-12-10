@@ -12,6 +12,8 @@ public protocol ShareCatalogReading: Sendable {
     /// Per-kind indexed counts used to decide which synthetic libraries appear.
     func libraryCounts() async -> (movies: Int, tvSeries: Int, animeSeries: Int)
 
+    func completedPlayableInventoryCounts() async -> (discovered: Int, indexed: Int, unindexed: Int)?
+
     /// Recently-added items (by first-discovery date) for the Home hot path.
     func latest(limit: Int) async -> [MediaItem]
 
@@ -112,6 +114,8 @@ public protocol ShareCatalogReading: Sendable {
 extension ShareCatalogStore: ShareCatalogReading {}
 
 public extension ShareCatalogReading {
+    func completedPlayableInventoryCounts() async -> (discovered: Int, indexed: Int, unindexed: Int)? { nil }
+
     func search(query: String, limit: Int, in libraries: [CatalogLibrary]) async -> [MediaItem] {
         let enabled = Set(libraries.map(ShareCatalogID.library))
         return await search(query: query, limit: limit).filter { $0.libraryID.map(enabled.contains) == true }

@@ -274,7 +274,7 @@ let package = Package(
         // 7.78.0 keeps Plozz's bounded native subtitle reads and gates MetalFX at tvOS 27.2.
         localASSEngine.map { .package(path: $0, traits: ["DolbyVisionFelCurves"]) } ?? .package(
             url: "https://github.com/fengh7097-ux/AetherEngine",
-            revision: "02c32331c4007180143d795de8f3e29bcad4978f",
+            revision: "f82c5e7aa8f6f74db0e32c161eaf7913626d86e0",
             traits: ["DolbyVisionFelCurves", "DualLayerDolbyVision"]
         ),
         // NOTE: FFmpegBuild (FFmpeg n8.1.x media libraries) and LibDovi (Dolby Vision
@@ -392,7 +392,7 @@ let package = Package(
         ),
         .target(
             name: "ProviderGuangya",
-            dependencies: ["CoreModels", "MediaTransportCore", "ProviderShare"],
+            dependencies: ["CoreModels", "MediaTransportCore", "MetadataKit", "ProviderShare"],
             exclude: ["LICENSE-DVProbe.txt"]
         ),
         .target(

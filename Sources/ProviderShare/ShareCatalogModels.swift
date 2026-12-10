@@ -167,7 +167,7 @@ package enum ShareCatalogID {
         id.hasPrefix("f:") ? String(id.dropFirst(2)) : nil
     }
 
-    static func series(_ key: String) -> String { "series:\(key)" }
+    package static func series(_ key: String) -> String { "series:\(key)" }
     static func isSeries(_ id: String) -> Bool { id.hasPrefix("series:") }
     package static func seriesKey(forSeriesID id: String) -> String? {
         id.hasPrefix("series:") ? String(id.dropFirst("series:".count)) : nil

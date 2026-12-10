@@ -154,6 +154,8 @@ enum ShareMediaParser {
         /// genuinely different same-named show apart (One Piece anime `[tvdb-81797]`
         /// vs the live-action reboot) and can seed authoritative enrichment.
         var providerTag: String?
+        /// Only the path components that identify a mounted series.
+        var mountedIdentityPath: String? = nil
     }
 
     struct Movie: Equatable {
@@ -275,7 +277,8 @@ enum ShareMediaParser {
     /// does not lose the anime/series signal when transport paths become relative.
     static func classify(
         relPath: String,
-        configuration: MediaShareLibraryConfiguration?
+        configuration: MediaShareLibraryConfiguration?,
+        mountedSeriesRoot: String? = nil
     ) -> Kind? {
         let relPath = ShareBluRayFolder.classificationPath(relPath)
         guard let configuration else { return classify(relPath: relPath) }
@@ -288,6 +291,9 @@ enum ShareMediaParser {
             let stem = (fileName as NSString).deletingPathExtension
             return .movie(parseMovie(stem: stem, parentFolder: components.dropLast().last))
         case .tvShows:
+            if let mountedSeriesRoot {
+                return classifyMountedEpisode(relPath: relPath, rootName: mountedSeriesRoot).map(Kind.episode)
+            }
             let contextual = "TV Shows/\(relPath)"
             guard case .episode(let episode) = classify(relPath: contextual) else {
                 return nil
@@ -299,6 +305,93 @@ enum ShareMediaParser {
             }
             return classify(relPath: relPath)
         }
+    }
+
+    /// An explicitly chosen cloud mount can start anywhere in the tree. A
+    /// named episode needs corroboration before a folder can override its title
+    /// or contribute an external ID. Untitled episodes can use a show folder.
+    private static func classifyMountedEpisode(relPath: String, rootName: String) -> Episode? {
+        let components = relPath.split(separator: "/").map(String.init)
+        guard let filename = components.last else { return nil }
+        let ancestors = [rootName] + Array(components.dropLast())
+        let seasonIndex = ancestors.firstIndex { mountedSeasonNumber($0) != nil }
+        let showFolders = ancestors.prefix(seasonIndex ?? ancestors.count)
+        let candidates = showFolders.reversed().compactMap { folder -> (String, String, Int?)? in
+            let normalized = normalizeSeriesTitleAndYear(folder)
+            guard !isMountedCollectionTitle(normalized.title) else { return nil }
+            return (folder, normalized.title, normalized.year)
+        }
+        let stem = (filename as NSString).deletingPathExtension
+        let season = ancestors.reversed().compactMap(mountedSeasonNumber).first
+        let explicitEpisode = parseEpisode(stem: stem, parentFolder: nil)
+        guard var episode = explicitEpisode
+            ?? parseBareEpisode(stem: stem, seasonFolder: season.map { "S\($0)" }, showFolder: nil),
+            episode.episode > 0 else { return nil }
+        if explicitEpisode == nil, season == nil, (1900...2099).contains(episode.episode),
+           yearPattern.firstMatch(in: stem, range: NSRange(stem.startIndex..<stem.endIndex, in: stem)) != nil {
+            return nil
+        }
+        let numericTitle = explicitEpisode != nil && !episode.series.isEmpty && episode.series.allSatisfy(\.isNumber)
+        let needsSeriesTitle = !numericTitle && isMountedCollectionTitle(episode.series)
+        let folder = needsSeriesTitle
+            ? candidates.first
+            : candidates.first { mountedTitlesAgree(episode.series, $0.1) }
+        var identityPath = filename
+        if let (rawFolder, title, year) = folder {
+            episode.series = title
+            episode.year = year ?? episode.year
+            identityPath = rawFolder + "/" + filename
+        } else if needsSeriesTitle {
+            return nil
+        }
+        episode.providerTag = embeddedProviderTag(relPath: identityPath)
+        episode.mountedIdentityPath = identityPath
+        return episode
+    }
+
+    private static func mountedSeasonNumber(_ folder: String) -> Int? {
+        if let season = seasonNumber(fromFolder: folder) { return season }
+        let title = folder.trimmingCharacters(in: .whitespacesAndNewlines)
+        if title == "特别篇" || title == "特別篇" { return 0 }  // l10n:content — matches season folder names
+        guard title.hasPrefix("第"), title.hasSuffix("季") else { return nil }  // l10n:content — folder naming pattern
+        let number = String(title.dropFirst().dropLast())
+        if let value = Int(number), (0...999).contains(value) { return value }
+        let formatter = NumberFormatter()
+        formatter.locale = Locale(identifier: "zh-CN")
+        formatter.numberStyle = .spellOut
+        return formatter.number(from: number).map(\.intValue).flatMap { (0...999).contains($0) ? $0 : nil }
+    }
+
+    private static func isMountedCollectionTitle(_ title: String) -> Bool {
+        let key = seriesMatchKey(title)
+        return !key.unicodeScalars.contains(where: CharacterSet.letters.contains)
+            || isLibraryRootName(key)
+            || mountedCollectionTitles.contains(key)
+    }
+
+    private static let mountedCollectionTitles: Set<String> = [  // l10n:content — known folder names
+        "media", "media library", "library", "video", "videos", "downloads", "shared", "resources",
+        "光芽", "光芽网盘", "光鸭", "光鸭云盘", "光鸭网盘", "云盘", "网盘", "影视", "影视资源", "影视库", "影视资源库", "资源库",
+        "电影", "电影库", "电视剧", "剧集", "剧集库", "电视剧库", "电视剧资源库", "动漫", "合集",
+    ]
+
+    /// A bilingual filename can name the same work as a single-language folder.
+    /// Prefix matches alone also match sequels and spinoffs.
+    private static func mountedTitlesAgree(_ filenameTitle: String, _ folderTitle: String) -> Bool {
+        let filename = seriesMatchKey(filenameTitle)
+        let folder = seriesMatchKey(folderTitle)
+        if filename == folder { return true }
+        let filenameAliases = bilingualMountedAliases(filename)
+        let folderAliases = bilingualMountedAliases(folder)
+        return filenameAliases.contains(folder) || folderAliases.contains(filename)
+    }
+
+    private static func bilingualMountedAliases(_ title: String) -> Set<String> {
+        let words = title.split(separator: " ")
+        let latin = words.filter { $0.unicodeScalars.allSatisfy(\.isASCII) }
+        let nonLatin = words.filter { !$0.unicodeScalars.allSatisfy(\.isASCII) }
+        guard !latin.isEmpty, !nonLatin.isEmpty else { return [] }
+        return [latin.joined(separator: " "), nonLatin.joined(separator: " ")]
     }
 
     /// Recognized explicit-id namespaces, most-authoritative first (the order

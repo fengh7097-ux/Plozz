@@ -126,14 +126,16 @@ struct PlozziOSLibrarySelectionView: View {
 
     @ViewBuilder
     private var content: some View {
+        let cloudSelectionID = selectionID ?? appModel.pendingLibrarySelection?.id
         let cloudAccounts = appModel.accountsProviders.accounts.filter {
             accountIDs.contains($0.id) && $0.server.provider == .guangya
                 && appModel.accountsProviders.activeAccountIDs.contains($0.id)
         }
         ForEach(cloudAccounts) { account in
-            if let provider = appModel.accountsProviders.provider(forAccountID: account.id) as? GuangyaProvider {
+            if let cloudSelectionID,
+               let provider = appModel.accountsProviders.provider(forAccountID: account.id) as? GuangyaProvider {
                 Section(account.server.name) {
-                    GuangyaBrowseFilesLink(appModel: appModel, provider: provider)
+                    GuangyaBrowseFilesLink(appModel: appModel, provider: provider, librarySelectionID: cloudSelectionID)
                 }
             }
         }

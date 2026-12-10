@@ -10,31 +10,51 @@ import XCTest
 @MainActor
 final class UpcomingEmptyStateTests: XCTestCase {
     func testEmptyAndFailedAgendasExplainTheStateOnPhoneAndTablet() async throws {
-        for (failed, connected) in [(false, false), (false, true), (true, false)] {
+        let cases: [(failed: Bool, tracked: Bool, connected: Bool, name: String)] = [
+            (false, false, false, "no-titles"),
+            (false, false, true, "no-titles-seerr"),
+            (false, true, false, "no-releases"),
+            (true, true, false, "failed"),
+        ]
+        for (failed, tracked, connected, name) in cases {
             let model = try makeModel()
             await model.refresh(scope: UUID().uuidString, namespace: nil, isCurrent: { true }) {
-                UpcomingFeedSnapshot(failedSourceCount: failed ? 1 : 0)
+                UpcomingFeedSnapshot(failedSourceCount: failed ? 1 : 0, hasTrackedTitles: tracked)
             }
             for width in [CGFloat(390), 834] {
                 let text = try await renderedText(
-                    model: model, width: width, name: failed ? "failed" : (connected ? "empty-seerr" : "empty"),
-                    seerConnected: connected
+                    model: model, width: width, name: name, seerConnected: connected
                 )
                 if failed {
                     XCTAssertTrue(text.contains("Couldn't load releases"), text)
                     XCTAssertTrue(text.contains("Retry"), text)
                     XCTAssertFalse(text.contains("Nothing upcoming yet"), text)
-                } else {
+                    XCTAssertFalse(text.contains("Your Watchlist is empty"), text)
+                } else if tracked {
                     XCTAssertTrue(text.contains("Nothing upcoming yet"), text)
+                    XCTAssertFalse(text.contains("Your Watchlist is empty"), text)
+                    XCTAssertFalse(text.contains("bookmark"), text)
+                    XCTAssertFalse(text.contains("Retry"), text)
+                } else {
+                    XCTAssertTrue(text.contains("Your Watchlist is empty"), text)
+                    XCTAssertTrue(text.contains("bookmark"), text)
                     XCTAssertTrue(text.contains(connected
                         ? "Shows and movies you watch, watchlist, or request appear here."
                         : "Shows and movies you watch or watchlist appear here."), text)
-                    XCTAssertFalse(text.contains("guide"), text)
                     if !connected { XCTAssertFalse(text.contains("request"), text) }
                     XCTAssertFalse(text.contains("Retry"), text)
                 }
             }
         }
+    }
+
+    func testEmptyAgendaExplainsHowToBookmarkInSimplifiedChinese() async throws {
+        let model = try makeModel()
+        await model.refresh(scope: UUID().uuidString, namespace: nil, isCurrent: { true }) { .init() }
+        let text = try await renderedText(model: model, width: 390, name: "no-titles-zh-hans", language: "zh-Hans")
+        XCTAssertTrue(text.contains("详情页"), text)
+        XCTAssertTrue(text.contains("书签"), text)
+        XCTAssertTrue(text.contains("加入片单"), text)
     }
 
     func testFilteredAndHiddenAgendasOfferTheRelevantRecovery() async throws {
@@ -68,7 +88,8 @@ final class UpcomingEmptyStateTests: XCTestCase {
     }
 
     private func renderedText(
-        model: UpcomingFeedModel, width: CGFloat, name: String, seerConnected: Bool = false
+        model: UpcomingFeedModel, width: CGFloat, name: String, seerConnected: Bool = false,
+        language: String = "en-US"
     ) async throws -> String {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let previous = scene.windows.first(where: \.isKeyWindow)
@@ -80,7 +101,7 @@ final class UpcomingEmptyStateTests: XCTestCase {
             }
             .environment(\.themePalette, .dark)
             .environment(\.colorScheme, .dark)
-            .environment(\.locale, Locale(identifier: "en"))
+            .environment(\.locale, Locale(identifier: language))
             .environment(\.plozzSeerConnected, seerConnected)
             .environment(\.horizontalSizeClass, width < 600 ? .compact : .regular)
             .environment(\.plozzMetrics, .touch(density: .standard))
@@ -109,7 +130,7 @@ final class UpcomingEmptyStateTests: XCTestCase {
         }
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
-        request.recognitionLanguages = ["en-US"]
+        request.recognitionLanguages = [language]
         try VNImageRequestHandler(cgImage: XCTUnwrap(image.cgImage)).perform([request])
         return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: " ")
             .replacingOccurrences(of: "’", with: "'")

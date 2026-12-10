@@ -89,6 +89,31 @@ struct CatalogReadQueries {
         return (movies, tv, anime)
     }
 
+    /// A partial walk can update inventory rows in place. Only report counts for
+    /// a fully published scan, including playable files the classifier skipped.
+    func completedPlayableInventoryCounts() -> (discovered: Int, indexed: Int, unindexed: Int)? {
+        var counts: (discovered: Int, indexed: Int, unindexed: Int)?
+        connection.query("""
+            SELECT COUNT(p.rel_path), COUNT(COALESCE(a.rel_path, e.rel_path))
+            FROM meta m
+            LEFT JOIN playable_inventory p ON p.last_scan = CAST(m.value AS INTEGER)
+            LEFT JOIN assets a ON a.rel_path = p.rel_path
+            LEFT JOIN extras e ON e.rel_path = p.rel_path AND e.owner_id IS NOT NULL
+            WHERE m.key = ? AND CAST(m.value AS INTEGER) > 0
+              AND NOT EXISTS (
+                SELECT 1 FROM playable_inventory pending WHERE pending.last_scan <> CAST(m.value AS INTEGER)
+              )
+            GROUP BY m.value;
+            """, bind: { statement in
+                CatalogConnection.bindText(statement, 1, ShareCatalogStore.completedPlayableInventoryScanKey)
+            }) { statement in
+                let discovered = Int(sqlite3_column_int64(statement, 0))
+                let indexed = Int(sqlite3_column_int64(statement, 1))
+                counts = (discovered, indexed, discovered - indexed)
+            }
+        return counts
+    }
+
     /// A one-line summary of what the scan actually indexed, for on-device
     /// diagnosis of "my show isn't in the TV Shows library". Answers the three
     /// questions that distinguish the possible causes: is the file in `assets` at

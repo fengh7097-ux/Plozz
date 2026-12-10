@@ -2793,6 +2793,12 @@ actor ShareCatalogStore {
         }
     }
 
+    func completedPlayableInventoryCounts() async -> (discovered: Int, indexed: Int, unindexed: Int)? {
+        await withCatalogRead(unavailable: nil as (Int, Int, Int)?) {
+            readQueries.completedPlayableInventoryCounts()
+        }
+    }
+
     /// Per-source provenance-row counts (Step 6 diagnostics). Lazy/on-demand.
     func metadataCountPerSource() async -> [MetadataSource: Int] {
         await withCatalogRead(unavailable: [:]) {

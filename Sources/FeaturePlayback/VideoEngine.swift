@@ -24,6 +24,7 @@ public struct EngineDiskReadAhead: Equatable, Sendable {
     public let activeRequests: Int
     public let requestLimit: Int?
     public let receivingRequests: Int?
+    public let stagedBytes: Int64?
     /// Playback seconds for cached spans whose time mapping the engine can establish.
     public let timeRanges: [ClosedRange<Double>]
     /// Cumulative source bytes received during this cache session.
@@ -33,7 +34,7 @@ public struct EngineDiskReadAhead: Equatable, Sendable {
     public init(
         residentBytes: Int64, effectiveBudgetBytes: Int64, aheadBytes: Int64, activeRequests: Int,
         timeRanges: [ClosedRange<Double>] = [], receivedBytes: Int64? = nil, isRecovering: Bool = false,
-        requestLimit: Int? = nil, receivingRequests: Int? = nil
+        requestLimit: Int? = nil, receivingRequests: Int? = nil, stagedBytes: Int64? = nil
     ) {
         self.residentBytes = residentBytes
         self.effectiveBudgetBytes = effectiveBudgetBytes
@@ -41,6 +42,7 @@ public struct EngineDiskReadAhead: Equatable, Sendable {
         self.activeRequests = activeRequests
         self.requestLimit = requestLimit
         self.receivingRequests = receivingRequests
+        self.stagedBytes = stagedBytes
         self.timeRanges = timeRanges
         self.receivedBytes = receivedBytes
         self.isRecovering = isRecovering
@@ -365,6 +367,8 @@ public protocol VideoEngine: AnyObject {
 
     /// Temporary source bytes and their known time spans for a session using disk read-ahead.
     var diskReadAhead: EngineDiskReadAhead? { get }
+    /// Secret-free source request history for an explicit playback export.
+    var sourceRangeDiagnosticReport: String? { get }
     /// Whether this route uses source disk read-ahead even before its first snapshot.
     var usesSourceDiskReadAhead: Bool { get }
 
@@ -549,6 +553,7 @@ public extension VideoEngine {
     /// Default: engines that don't track buffering report no buffer fill.
     var bufferedPosition: TimeInterval { 0 }
     var diskReadAhead: EngineDiskReadAhead? { nil }
+    var sourceRangeDiagnosticReport: String? { nil }
     var usesSourceDiskReadAhead: Bool { false }
 
     /// Default to independently probed dimensions when an engine exposes them.

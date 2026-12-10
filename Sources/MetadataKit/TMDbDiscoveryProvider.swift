@@ -24,22 +24,50 @@ public struct TMDbDiscoveryProvider: HeroDiscoveryProviding {
 
     public var isEnabled: Bool { access.isEnabled }
 
-    public func title(tmdbID: Int, kind: MediaItemKind, language: String) async throws -> MediaItem {
+    public func title(
+        tmdbID: Int,
+        kind: MediaItemKind,
+        language: String,
+        includesExternalIDs: Bool = false
+    ) async throws -> MediaItem {
         try Task.checkCancellation()
         guard tmdbID > 0, kind == .movie || kind == .series else { throw AppError.invalidResponse }
         guard isEnabled else { throw AppError.notFound }
-        let language = language.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "_", with: "-")
+        var query = [URLQueryItem(name: "language", value: TMDbMetadataProvider.textLanguageTag(language))]
+        if includesExternalIDs { query.append(.init(name: "append_to_response", value: "external_ids")) }
         let record = try await http.decode(
             Record.self,
             from: makeRequest(
                 path: "3/\(kind == .movie ? "movie" : "tv")/\(tmdbID)",
-                query: [.init(name: "language", value: language.isEmpty ? "en" : language)]
+                query: query
             )
         )
         guard record.id == tmdbID, let item = record.mediaItem(kind: kind) else {
             throw MetadataDiscoveryHTTPError.invalidResponse
         }
         return item
+    }
+
+    /// Presents typed title candidates for a viewer to review and confirm.
+    package func searchTitles(_ title: String, kind: MediaItemKind, language: String) async throws -> [MediaItem] {
+        try Task.checkCancellation()
+        guard isEnabled, kind == .movie || kind == .series else { throw AppError.notFound }
+        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty else { return [] }
+        let response = try await http.decode(
+            Response.self,
+            from: makeRequest(
+                path: "3/search/\(kind == .movie ? "movie" : "tv")",
+                query: [
+                    .init(name: "query", value: title),
+                    .init(name: "include_adult", value: "false"),
+                    .init(name: "language", value: TMDbMetadataProvider.textLanguageTag(language)),
+                ]
+            )
+        )
+        var seen = Set<String>()
+        return Array(response.results.compactMap { $0.mediaItem(kind: kind) }
+            .filter { seen.insert($0.id).inserted }.prefix(20))
     }
 
     public var cacheIdentifier: String {
@@ -259,17 +287,32 @@ public struct TMDbDiscoveryProvider: HeroDiscoveryProviding {
         let backdrop_path: String?
         let release_date: String?
         let first_air_date: String?
+        let original_language: String?
+        let external_ids: ExternalIDs?
         let success: Bool?
+
+        struct ExternalIDs: Decodable, Sendable {
+            let imdb_id: String?
+            let tvdb_id: Int?
+        }
 
         func mediaItem(kind: MediaItemKind) -> MediaItem? {
             guard success != false, let id, id > 0, adult != true,
                   media_type == nil || media_type == (kind == .movie ? "movie" : "tv"),
                   let title = Self.text(kind == .movie ? title : name) else { return nil }
             let date = kind == .movie ? release_date : first_air_date
+            var providerIDs = ["Tmdb": String(id)]
+            if let imdb = (["Imdb": external_ids?.imdb_id ?? ""]).providerID(.imdb) {
+                providerIDs["Imdb"] = imdb
+            }
+            if kind == .series, let tvdb = external_ids?.tvdb_id, tvdb > 0 {
+                providerIDs["Tvdb"] = String(tvdb)
+            }
             return MediaItem(
                 id: "tmdb:\(kind.rawValue):\(id)",
                 title: title,
                 originalTitle: Self.text(kind == .movie ? original_title : original_name),
+                originalLanguage: TMDbMetadataProvider.normalizedLanguage(original_language),
                 kind: kind,
                 overview: Self.text(overview),
                 productionYear: date.flatMap { Int($0.prefix(4)) },
@@ -277,7 +320,7 @@ public struct TMDbDiscoveryProvider: HeroDiscoveryProviding {
                 posterURL: Self.image(poster_path, size: "w500"),
                 backdropURL: Self.image(backdrop_path, size: "w1280"),
                 heroBackdropURL: Self.image(backdrop_path, size: "original"),
-                providerIDs: ["Tmdb": String(id)],
+                providerIDs: providerIDs,
                 discoverySources: [.tmdb],
                 metadataProvenance: MetadataProvenance([
                     .title: MetadataAttribution(

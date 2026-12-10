@@ -617,7 +617,7 @@ final class PlozziOSAppModel {
     )
     /// Household-wide metadata provider roles/order override (mirrors tvOS `AppState`).
     /// App-wide like the enrichment pipeline itself, so created once.
-    let metadataProviderSettingsModel = MetadataProviderSettingsModel()
+    let metadataProviderSettingsModel: MetadataProviderSettingsModel
     /// Household-wide metadata/artwork cache byte budgets. Device-level, created once.
     let cacheBudgetSettingsModel = CacheBudgetSettingsModel()
     /// Household-wide optional user-supplied TMDB API key (bring-your-own-key). Stored
@@ -870,7 +870,10 @@ final class PlozziOSAppModel {
         let offline = offlineAvailable && UserDefaults.standard.bool(forKey: OfflineMode.preferenceKey)
         self.offlineMode = PlozziOSOfflineModeModel(isEnabled: offline, monitorsConnectivity: offlineAvailable)
         OfflineMode.shared.setEnabled(offline)
-        self.appLanguage = appLanguage ?? AppLanguageSettingsModel()
+        let languageSettings = appLanguage ?? AppLanguageSettingsModel()
+        self.appLanguage = languageSettings
+        let metadataProviderSettingsModel = MetadataProviderSettingsModel()
+        self.metadataProviderSettingsModel = metadataProviderSettingsModel
         let appAdmission = AppAdmissionModel(store: appAdmissionStore)
         self.appAdmission = appAdmission
         let authenticatedHTTPResolver = ManagedAuthenticatedHTTPResolver()
@@ -913,7 +916,12 @@ final class PlozziOSAppModel {
                 GuangyaProvider(
                     context: context,
                     credentials: credentials,
-                    catalogCoordinator: mediaShareRuntime.fileCatalogCoordinator
+                    catalogCoordinator: mediaShareRuntime.fileCatalogCoordinator,
+                    metadataContext: { [languageSettings, metadataProviderSettingsModel] in
+                        let disabled = OfflineMode.shared.isEnabled || metadataProviderSettingsModel.settings.isDisabled(.tmdb)
+                        let access = disabled ? .disabled : HouseholdMetadataRuntime.providerConfig().tmdb
+                        return (access: access, language: (languageSettings.locale ?? .current).identifier)
+                    }
                 )
             }
         }
@@ -1379,32 +1387,63 @@ final class PlozziOSAppModel {
         mediaShareRescanService.rescan(accountID: accountID)
     }
 
-    func configureGuangyaLibrary(_ mount: GuangyaLibraryMount, provider: GuangyaProvider) async throws {
-        let generation = profiles.selectionGeneration
-        guard isCurrentGuangyaProvider(provider, generation: generation) else { throw CancellationError() }
-        let oldCatalog = try provider.configureLibrary(mount)
-        guangyaSource.mountRevision &+= 1
-        if let oldCatalog {
-            await mediaShareRuntime.fileCatalogCoordinator.invalidate(accountKey: oldCatalog)
-        }
-        await mediaShareWorkScope.synchronize()
-        guard isCurrentGuangyaProvider(provider, generation: generation), provider.libraryMounts.contains(mount) else {
+    func configureGuangyaLibraries(
+        _ mounts: [GuangyaLibraryMount], provider: GuangyaProvider, generation: Int, selectionID: UUID?
+    ) async throws {
+        guard permitsSourceSetup(generation: generation),
+              canBrowseGuangya(provider, generation: generation, selectionID: selectionID) else {
             throw CancellationError()
         }
-        try await provider.rescanLibrary(mount)
+        let oldCatalogs = try provider.configureLibraries(mounts)
+        guangyaSource.mountRevision &+= 1
+        for oldCatalog in oldCatalogs {
+            await mediaShareRuntime.fileCatalogCoordinator.invalidate(accountKey: oldCatalog)
+        }
+        // The picker may save a library before Home is authorized. Its foreground
+        // work scope admits the saved catalog after setup finishes.
+        guard selectionID == nil else { return }
+        await mediaShareWorkScope.synchronize()
+        for mount in mounts {
+            guard canBrowseGuangya(provider, generation: generation, selectionID: nil) else {
+                throw CancellationError()
+            }
+            try await provider.rescanLibrary(mount)
+        }
         await refreshNavigationLibraries()
     }
 
-    func rescanGuangyaLibrary(_ mount: GuangyaLibraryMount, provider: GuangyaProvider) async throws {
-        guard isCurrentGuangyaProvider(provider, generation: profiles.selectionGeneration) else { throw CancellationError() }
+    func removeGuangyaLibrary(_ mount: GuangyaLibraryMount, provider: GuangyaProvider, generation: Int) async throws {
+        guard permitsSourceSetup(generation: generation),
+              canBrowseGuangya(provider, generation: generation, selectionID: nil),
+              let accountID = provider.rootLibrary.sourceAccountID else {
+            throw CancellationError()
+        }
+        try provider.removeLibrary(mount)
+        guangyaSource.mountRevision &+= 1
+        await mediaShareRuntime.fileCatalogCoordinator.invalidate(accountKey: mount.catalogKey(accountID: accountID))
+        await mediaShareWorkScope.synchronize()
+        guard canBrowseGuangya(provider, generation: generation, selectionID: nil) else { return }
+        await refreshNavigationLibraries()
+    }
+
+    func rescanGuangyaLibrary(_ mount: GuangyaLibraryMount, provider: GuangyaProvider, generation: Int) async throws {
+        guard permitsSourceSetup(generation: generation),
+              canBrowseGuangya(provider, generation: generation, selectionID: nil) else { throw CancellationError() }
         try await provider.rescanLibrary(mount)
     }
 
-    private func isCurrentGuangyaProvider(_ provider: GuangyaProvider, generation: Int) -> Bool {
-        guard generation == profiles.selectionGeneration, isActiveProfileAuthorized, !isOfflineMode,
+    func canBrowseGuangya(_ provider: GuangyaProvider, generation: Int, selectionID: UUID?) -> Bool {
+        guard generation == profiles.selectionGeneration, !isOfflineMode,
               let accountID = provider.rootLibrary.sourceAccountID,
-              accountsProviders.activeAccountIDs.contains(accountID) else { return false }
-        return accountsProviders.provider(forAccountID: accountID) as? GuangyaProvider === provider
+              accountsProviders.activeAccountIDs.contains(accountID),
+              accountsProviders.provider(forAccountID: accountID) as? GuangyaProvider === provider else { return false }
+        guard let selectionID else { return isActiveProfileAuthorized }
+        guard let selection = pendingLibrarySelection, selection.id == selectionID,
+              selection.profileGeneration == generation, selection.accountIDs.contains(accountID),
+              permitsSourceSetup(generation: generation), pendingIdentityAccount == nil,
+              plexHomeUsers.pendingPlexUserSelection == nil,
+              pendingFirstRunStep == nil || pendingFirstRunStep == .libraries else { return false }
+        return profileOnboardingStep == nil || isConnectingFirstProfileSource
     }
 
     private func observeApplicationScenes() {

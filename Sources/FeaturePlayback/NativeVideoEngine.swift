@@ -72,6 +72,7 @@ public final class NativeVideoEngine: VideoEngine {
     }
 
     public var diskReadAhead: EngineDiskReadAhead? { progressiveHTTPAsset?.diskReadAhead }
+    public var sourceRangeDiagnosticReport: String? { progressiveHTTPAsset?.sourceRangeDiagnosticReport }
     public var sourceDownloadByteCount: Int64? {
         if let progressiveHTTPAsset { return progressiveHTTPAsset.sourceDownloadByteCount }
         guard let item = player?.currentItem, let asset = item.asset as? AVURLAsset,

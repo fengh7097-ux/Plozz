@@ -199,11 +199,14 @@ public final class PlozzigenVideoEngine: VideoEngine, LiveChannelEngine {
             aheadBytes: status.aheadBytes, activeRequests: status.activeRequests,
             timeRanges: sourceDiskTimeline?.timeRanges(coveredBy: contiguousBytes) ?? [],
             receivedBytes: status.receivedBytes, isRecovering: status.isRecovering,
-            requestLimit: status.requestLimit, receivingRequests: status.receivingRequests
+            requestLimit: status.requestLimit, receivingRequests: status.receivingRequests,
+            stagedBytes: status.stagedBytes
         )
     }
 
+    public var sourceRangeDiagnosticReport: String? { sourceRangeDiagnostics?.report() }
     public private(set) var usesSourceDiskReadAhead = false
+    private var sourceRangeDiagnostics: SourceDiskReadAheadDiagnostics?
     private var sourceDiskTimeline: SourceDiskReadAheadTimeline?
     private var sourceDiskTimelineTask: Task<Void, Never>?
     #endif
@@ -973,6 +976,11 @@ public final class PlozzigenVideoEngine: VideoEngine, LiveChannelEngine {
                 #if os(iOS)
                 if archiveHeaders == nil, request.permitsSourceDiskReadAhead(at: url) {
                     usesSourceDiskReadAhead = true
+                    let diagnostics = SourceDiskReadAheadDiagnostics()
+                    sourceRangeDiagnostics = diagnostics
+                    options.sourceDiagnosticsContext = .init(
+                        playbackID: outputGeneration, attemptID: UUID(), diskReadAheadDiagnostics: diagnostics
+                    )
                     options.sourceDiskReadAheadBytes = DiskReadAheadLimit.load().byteCount
                     options.sourceDiskReadAheadRetentionID = request.sourceDiskReadAheadRetentionID(
                         profileID: sourceCacheProfileID
@@ -1278,6 +1286,7 @@ public final class PlozzigenVideoEngine: VideoEngine, LiveChannelEngine {
         outputLoadGeneration = UUID()
         #if os(iOS)
         usesSourceDiskReadAhead = false
+        sourceRangeDiagnostics = nil
         resetSourceDiskTimeline()
         #endif
         let generation = outputLoadGeneration
@@ -1904,6 +1913,7 @@ public final class PlozzigenVideoEngine: VideoEngine, LiveChannelEngine {
         outputLoadGeneration = UUID()
         #if os(iOS)
         usesSourceDiskReadAhead = false
+        sourceRangeDiagnostics = nil
         resetSourceDiskTimeline()
         #endif
         outputPolicyReload?.cancel()
@@ -2720,6 +2730,9 @@ public final class PlozzigenVideoEngine: VideoEngine, LiveChannelEngine {
         if let disk = diskReadAhead {
             HandoffDiagnostics.emit(line + " diskAheadBytes=\(disk.aheadBytes) diskResidentBytes=\(disk.residentBytes)"
                 + " diskBudgetBytes=\(disk.effectiveBudgetBytes) diskActiveRequests=\(disk.activeRequests)"
+                + " diskReceivingRequests=\(disk.receivingRequests.map(String.init) ?? "unknown")"
+                + " diskRequestLimit=\(disk.requestLimit.map(String.init) ?? "unknown")"
+                + " diskStagedBytes=\(disk.stagedBytes.map(String.init) ?? "unknown")"
                 + " diskReceivedBytes=\(disk.receivedBytes.map(String.init) ?? "unknown") diskRecovering=\(disk.isRecovering)")
             return
         }

@@ -6,6 +6,10 @@ import AVKit
 #endif
 import CoreModels
 import CoreUI
+#if os(iOS)
+import UIKit
+import UniformTypeIdentifiers
+#endif
 
 struct SpatialBoostAlert: ViewModifier {
     let prompt: SpatialBoostPrompt?
@@ -68,6 +72,9 @@ public struct PlayerLoadingOverlay: View {
 public struct PlayerView: View {
     @State private var viewModel: PlayerViewModel
     @State private var diagnosticsSampler = PlaybackDiagnosticsSampler()
+    #if os(iOS)
+    @State private var copiedPlaybackDiagnostics = false
+    #endif
     @State private var discStatus = TransientStatusPresenter(displayDuration: .seconds(5))
     /// Suspends Liquid Glass while demanding video is on screen.
     ///
@@ -285,10 +292,24 @@ public struct PlayerView: View {
                     .navigationTitle("Playback Diagnostics")
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button {
+                                UIPasteboard.general.setItems(
+                                    [[UTType.plainText.identifier: viewModel.playbackSourceDiagnosticReport()]],
+                                    options: [.localOnly: true]
+                                )
+                                copiedPlaybackDiagnostics = true
+                            } label: {
+                                Label(copiedPlaybackDiagnostics ? "Copied" : "Copy",
+                                      systemImage: copiedPlaybackDiagnostics ? "checkmark" : "doc.on.doc")
+                            }
+                            .accessibilityIdentifier("copy-playback-diagnostics")
+                        }
                         ToolbarItem(placement: .confirmationAction) {
                             Button("Done") { viewModel.controls.diagnosticsEnabled = false }
                         }
                     }
+                    .onAppear { copiedPlaybackDiagnostics = false }
             }
             .presentationDetents([.large])
         }

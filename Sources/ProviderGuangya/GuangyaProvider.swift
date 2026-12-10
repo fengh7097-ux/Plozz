@@ -1,5 +1,6 @@
 import CoreModels
 import Foundation
+import MetadataKit
 import ProviderShare
 #if canImport(FoundationNetworking)
 import FoundationNetworking
@@ -16,6 +17,8 @@ public final class GuangyaProvider: MediaProvider, MediaFileBrowsing, MediaSortF
     private let revision: CredentialRevision
     private let client: GuangyaClient
     private let catalogCoordinator: ShareCatalogCoordinator?
+    private let metadataContext: @MainActor @Sendable () -> (access: TMDbAccess, language: String)
+    private let manualMetadata = GuangyaManualMetadataStore()
     private let lock = NSLock()
     private var listedItems: [String: MediaItem] = [:]
     private static let resource = "/userres/v1/get_res_download_url"
@@ -26,20 +29,31 @@ public final class GuangyaProvider: MediaProvider, MediaFileBrowsing, MediaSortF
     public convenience init(
         context: ProviderResolutionContext,
         credentials: any RotatingCredentialStoring,
-        catalogCoordinator: ShareCatalogCoordinator? = nil
+        catalogCoordinator: ShareCatalogCoordinator? = nil,
+        metadataContext: @escaping @MainActor @Sendable () -> (access: TMDbAccess, language: String) = {
+            (.disabled, Locale.current.identifier)
+        }
     ) {
         self.init(context: context, credentials: credentials, catalogCoordinator: catalogCoordinator,
-                  transport: GuangyaAPITransport.shared)
+                  transport: GuangyaAPITransport.shared, metadataContext: metadataContext)
     }
 
-    init(context: ProviderResolutionContext, credentials: any RotatingCredentialStoring,
-         catalogCoordinator: ShareCatalogCoordinator?, transport: any HTTPTransport) {
+    init(
+        context: ProviderResolutionContext,
+        credentials: any RotatingCredentialStoring,
+        catalogCoordinator: ShareCatalogCoordinator?,
+        transport: any HTTPTransport,
+        metadataContext: @escaping @MainActor @Sendable () -> (access: TMDbAccess, language: String) = {
+            (.disabled, Locale.current.identifier)
+        }
+    ) {
         var session = context.session
         session.accessToken = ""
         self.session = session
         accountID = context.accountID
         revision = context.credentialRevision
         self.catalogCoordinator = catalogCoordinator
+        self.metadataContext = metadataContext
         client = GuangyaClient(
             deviceID: session.deviceID,
             storage: StoredGrant(accountID: context.accountID, revision: context.credentialRevision, credentials: credentials),
@@ -73,13 +87,35 @@ public final class GuangyaProvider: MediaProvider, MediaFileBrowsing, MediaSortF
     }
 
     public func configureLibrary(_ mount: GuangyaLibraryMount) throws -> String? {
-        guard catalogCoordinator != nil,
-              mount.folderID == Self.rootID || lock.withLock({ listedItems[mount.folderID]?.kind == .folder }) else {
+        try configureLibraries([mount]).first
+    }
+
+    public func configureLibraries(_ selection: [GuangyaLibraryMount]) throws -> [String] {
+        guard !selection.isEmpty else { return [] }
+        guard Set(selection.map(\.folderID)).count == selection.count else { throw AppError.invalidResponse }
+        let knownFolders = lock.withLock {
+            selection.allSatisfy { $0.folderID == Self.rootID || listedItems[$0.folderID]?.kind == .folder }
+        }
+        guard catalogCoordinator != nil, knownFolders else {
             throw AppError.notFound
         }
-        let previous = try GuangyaLibraryMount.upsert(mount, accountID: accountID)
-        let oldKey = previous?.catalogKey(accountID: accountID)
-        return oldKey == mount.catalogKey(accountID: accountID) ? nil : oldKey
+        let currentKeys = Set(selection.map { $0.catalogKey(accountID: accountID) })
+        return try GuangyaLibraryMount.upsert(selection, accountID: accountID)
+            .map { $0.catalogKey(accountID: accountID) }
+            .filter { !currentKeys.contains($0) }
+    }
+
+    public func removeLibrary(_ mount: GuangyaLibraryMount) throws {
+        try GuangyaLibraryMount.remove(mount, accountID: accountID)
+    }
+
+    public func completedScanCounts(
+        _ mount: GuangyaLibraryMount
+    ) async throws -> (discovered: Int, indexed: Int, unindexed: Int)? {
+        let reader = try await catalog(for: mount, scheduleScan: false)
+        let counts = await reader.completedPlayableInventoryCounts()
+        try checkCurrent(mount)
+        return counts
     }
 
     public func rescanLibrary(_ mount: GuangyaLibraryMount) async throws {
@@ -110,6 +146,7 @@ public final class GuangyaProvider: MediaProvider, MediaFileBrowsing, MediaSortF
         for mount in mounts {
             guard libraryIDs?.contains(mount.library(accountID: accountID).id) != false else { continue }
             let reader = try await catalog(for: mount)
+            if mount.content == .tvShows, !(await classificationIsCurrent(mount)) { continue }
             let rows = await reader.latest(limit: limit)
             try checkCurrent(mount)
             items += rows.map { project($0, mount: mount) }
@@ -129,6 +166,7 @@ public final class GuangyaProvider: MediaProvider, MediaFileBrowsing, MediaSortF
         var items: [MediaItem] = []
         for mount in mounts {
             let reader = try await catalog(for: mount)
+            if mount.content == .tvShows, !(await classificationIsCurrent(mount)) { continue }
             let rows = await reader.search(query: query, limit: limit - items.count)
             try checkCurrent(mount)
             items += rows.map { project($0, mount: mount) }
@@ -157,12 +195,40 @@ public final class GuangyaProvider: MediaProvider, MediaFileBrowsing, MediaSortF
     }
 
     public func item(id: String) async throws -> MediaItem {
+        try await item(id: id, enrichEpisode: true)
+    }
+
+    private func item(id: String, enrichEpisode: Bool) async throws -> MediaItem {
         if id.hasPrefix(Self.indexItemPrefix) {
             guard let (mount, key) = indexedItem(id) else { throw AppError.notFound }
             let reader = try await catalog(for: mount)
             guard let item = await reader.item(id: key) else { throw AppError.notFound }
             try checkCurrent(mount)
-            await catalogCoordinator?.enrichItem(accountKey: mount.catalogKey(accountID: accountID), itemID: key)
+            let current = await classificationIsCurrent(mount)
+            if !current, item.kind == .series || item.kind == .season { throw AppError.notFound }
+            if current, correctedTitle(item, mount: mount) == nil {
+                await catalogCoordinator?.enrichItem(accountKey: mount.catalogKey(accountID: accountID), itemID: key)
+            }
+            if current, let seriesID = item.seriesID, item.kind == .episode || item.kind == .season,
+               let series = await reader.item(id: seriesID) {
+                let parent = correctedTitle(series, mount: mount)
+                let context = await metadataContext()
+                var row = GuangyaMetadataPresentation.applyingParent(parent ?? series, to: item, corrected: parent != nil)
+                if let season = row.seasonNumber {
+                    if row.kind == .season {
+                        row.title = GuangyaMetadataPresentation.seasonTitle(season, language: context.language)
+                    } else if enrichEpisode, let seriesKey = ShareCatalogID.seriesKey(forSeriesID: seriesID) {
+                        let local = await reader.episodes(seriesKey: seriesKey, season: season)
+                        row = GuangyaMetadataPresentation.withEpisodeVersions(row, candidates: local)
+                        row = try await episodesWithMetadata(
+                            [row], series: parent ?? series, season: season, context: context
+                        ).first ?? row
+                    }
+                }
+                try checkCurrent(mount)
+                return project(row, mount: mount)
+            }
+            try checkCurrent(mount)
             return project(item, mount: mount)
         }
         guard let item = lock.withLock({ listedItems[id] }) else { throw AppError.notFound }
@@ -173,13 +239,28 @@ public final class GuangyaProvider: MediaProvider, MediaFileBrowsing, MediaSortF
         if itemID.hasPrefix(Self.indexItemPrefix) {
             guard let (mount, key) = indexedItem(itemID) else { throw AppError.notFound }
             let reader = try await catalog(for: mount)
+            guard await classificationIsCurrent(mount) else { return [] }
+            let season = ShareCatalogID.seasonComponents(forSeasonID: key)
+            guard let seriesKey = season?.seriesKey ?? ShareCatalogID.seriesKey(forSeriesID: key),
+                  let series = await reader.item(id: ShareCatalogID.series(seriesKey)) else { return [] }
+            let corrected = correctedTitle(series, mount: mount)
+            let parent = corrected ?? series
+            let context = await metadataContext()
             let rows: [MediaItem]
-            if let series = ShareCatalogID.seriesKey(forSeriesID: key) {
-                rows = await reader.seasons(seriesKey: series)
-            } else if let season = ShareCatalogID.seasonComponents(forSeasonID: key) {
-                rows = await reader.episodes(seriesKey: season.seriesKey, season: season.season)
+            if let season {
+                let local = await reader.episodes(seriesKey: seriesKey, season: season.season)
+                let episodes = GuangyaMetadataPresentation.episodeCards(local).map {
+                    GuangyaMetadataPresentation.applyingParent(parent, to: $0, corrected: corrected != nil)
+                }
+                rows = try await episodesWithMetadata(episodes, series: parent, season: season.season, context: context)
             } else {
-                rows = []
+                rows = await reader.seasons(seriesKey: seriesKey).map {
+                    var copy = GuangyaMetadataPresentation.applyingParent(parent, to: $0, corrected: corrected != nil)
+                    if let season = copy.seasonNumber {
+                        copy.title = GuangyaMetadataPresentation.seasonTitle(season, language: context.language)
+                    }
+                    return copy
+                }
             }
             try checkCurrent(mount)
             return rows.map { project($0, mount: mount) }
@@ -194,6 +275,9 @@ public final class GuangyaProvider: MediaProvider, MediaFileBrowsing, MediaSortF
             return MediaPage(items: [], startIndex: request.startIndex, totalCount: 0)
         }
         let reader = try await catalog(for: mount)
+        if mount.content == .tvShows, !(await classificationIsCurrent(mount)) {
+            return MediaPage(items: [], startIndex: request.startIndex, totalCount: 0)
+        }
         let rows: [MediaItem]
         let count: Int
         switch mount.content {
@@ -215,7 +299,7 @@ public final class GuangyaProvider: MediaProvider, MediaFileBrowsing, MediaSortF
 
     public func playbackInfo(for itemID: String, mediaSourceID: String?, forceTranscode: Bool) async throws -> PlaybackRequest {
         guard !forceTranscode else { throw AppError.notFound }
-        let item = try await item(id: itemID)
+        let item = try await item(id: itemID, enrichEpisode: false)
         guard item.kind == .movie || item.kind == .episode else { throw AppError.notFound }
         let ticketItemID: String
         let pinnedFileID: String?
@@ -225,8 +309,16 @@ public final class GuangyaProvider: MediaProvider, MediaFileBrowsing, MediaSortF
             let reader = try await catalog(for: mount, scheduleScan: false)
             let path: String?
             if let mediaSourceID, !mediaSourceID.isEmpty {
-                guard item.versions.contains(where: { $0.playbackMediaSourceID == mediaSourceID }) else {
-                    throw AppError.notFound
+                if item.kind == .episode, ShareCatalogID.relPath(forFileID: key) != mediaSourceID {
+                    guard await classificationIsCurrent(mount),
+                          let alternate = await reader.item(id: ShareCatalogID.file(mediaSourceID)),
+                          GuangyaMetadataPresentation.isSameEpisode(project(alternate, mount: mount), as: item) else {
+                        throw AppError.notFound
+                    }
+                } else if item.kind != .episode {
+                    guard item.versions.contains(where: { $0.playbackMediaSourceID == mediaSourceID }) else {
+                        throw AppError.notFound
+                    }
                 }
                 path = mediaSourceID
             } else if let movie = ShareCatalogID.movieKey(forMovieID: key) {
@@ -311,12 +403,101 @@ public final class GuangyaProvider: MediaProvider, MediaFileBrowsing, MediaSortF
     }
 
     private func project(_ item: MediaItem, mount: GuangyaLibraryMount) -> MediaItem {
-        var copy = item.taggingSource(accountID)
+        var copy = (correctedTitle(item, mount: mount) ?? item).taggingSource(accountID)
         copy.id = projectedID(item.id, mount: mount)
         copy.libraryID = mount.library(accountID: accountID).id
         copy.seriesID = item.seriesID.map { projectedID($0, mount: mount) }
         copy.seasonID = item.seasonID.map { projectedID($0, mount: mount) }
         return copy
+    }
+
+    private func classificationIsCurrent(_ mount: GuangyaLibraryMount) async -> Bool {
+        await catalogCoordinator?.hasCurrentClassification(accountKey: mount.catalogKey(accountID: accountID)) == true
+    }
+
+    private func correctedTitle(_ item: MediaItem, mount: GuangyaLibraryMount) -> MediaItem? {
+        guard item.kind == .series || item.kind == .movie,
+              let match = manualMetadata.match(catalogKey: mount.catalogKey(accountID: accountID), itemID: item.id) else {
+            return nil
+        }
+        return GuangyaMetadataPresentation.applying(match, to: item)
+    }
+
+    private func episodesWithMetadata(
+        _ episodes: [MediaItem], series: MediaItem, season: Int, context: (access: TMDbAccess, language: String)
+    ) async throws -> [MediaItem] {
+        let tmdb = TMDbMetadataProvider(access: context.access)
+        let numbers = Set(episodes.compactMap(\.episodeNumber))
+        guard tmdb.isEnabled, !numbers.isEmpty else { return episodes }
+        do {
+            guard let id = try await tmdb.exactSeriesID(for: series, language: context.language) else { return episodes }
+            let metadata = try await tmdb.seasonEpisodes(
+                seriesID: id, season: season, episodeNumbers: numbers,
+                language: context.language, originalLanguage: series.originalLanguage
+            )
+            let current = await metadataContext()
+            try Task.checkCancellation()
+            guard current.access == context.access, current.language == context.language else { return episodes }
+            return episodes.map { episode in
+                guard let number = episode.episodeNumber, let row = metadata[number] else { return episode }
+                return GuangyaMetadataPresentation.applying(row, seriesID: id, to: episode)
+            }
+        } catch {
+            try Task.checkCancellation()
+            return episodes
+        }
+    }
+
+    package func supportsManualMetadataMatch(for item: MediaItem) -> Bool {
+        item.sourceAccountID == accountID && (item.kind == .movie || item.kind == .series)
+            && indexedItem(item.id) != nil
+    }
+
+    package func searchTMDbMatches(_ input: String, byID: Bool, for item: MediaItem) async throws -> [MediaItem] {
+        guard supportsManualMetadataMatch(for: item), let (mount, _) = indexedItem(item.id) else {
+            throw AppError.notFound
+        }
+        _ = try await catalog(for: mount)
+        guard await classificationIsCurrent(mount) else { throw AppError.conflict }
+        let context = await metadataContext()
+        let tmdb = TMDbDiscoveryProvider(access: context.access)
+        let query = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        let result: [MediaItem]
+        if byID {
+            guard let id = Int(query), id > 0 else { throw AppError.invalidResponse }
+            result = [try await tmdb.title(tmdbID: id, kind: item.kind, language: context.language)]
+        } else {
+            result = try await tmdb.searchTitles(query, kind: item.kind, language: context.language)
+        }
+        try checkCurrent(mount)
+        return result
+    }
+
+    package func applyTMDbMatch(
+        _ candidate: MediaItem,
+        to item: MediaItem,
+        isCurrent: @escaping @MainActor @Sendable () -> Bool
+    ) async throws {
+        guard supportsManualMetadataMatch(for: item), let (mount, key) = indexedItem(item.id),
+              let id = candidate.providerID(.tmdb).flatMap(Int.init), candidate.kind == item.kind else {
+            throw AppError.notFound
+        }
+        let context = await metadataContext()
+        let match = try await TMDbDiscoveryProvider(access: context.access).title(
+            tmdbID: id, kind: item.kind, language: context.language, includesExternalIDs: true
+        )
+        let reader = try await catalog(for: mount)
+        guard await classificationIsCurrent(mount), let live = await reader.item(id: key), live.kind == item.kind else {
+            throw AppError.conflict
+        }
+        try await MainActor.run {
+            let current = metadataContext()
+            guard isCurrent(), current.access == context.access, current.language == context.language else {
+                throw CancellationError()
+            }
+            try checkCurrent(mount)
+            try manualMetadata.save(match, catalogKey: mount.catalogKey(accountID: accountID), itemID: live.id)
+        }
     }
 
     private func checkCurrent(_ mount: GuangyaLibraryMount) throws {

@@ -138,6 +138,7 @@ actor ShareScanner {
     private let shareID: String
     private var name: String
     nonisolated let libraryConfiguration: MediaShareLibraryConfiguration?
+    nonisolated let mountedSeriesRoot: String?
     private var reporter: ShareScanReporter
     private var isRunning = false
     private var isInvalidated = false
@@ -175,6 +176,7 @@ actor ShareScanner {
          reporter: ShareScanReporter = .noop, concurrency: Int = 4,
          pacer: ShareScanPacer,
          libraryConfiguration: MediaShareLibraryConfiguration? = nil,
+         mountedSeriesRoot: String? = nil,
          makeLister: @escaping @Sendable () -> ScanLister) {
         self.store = store
         self.shareID = shareID
@@ -183,6 +185,7 @@ actor ShareScanner {
         self.concurrency = max(1, concurrency)
         self.pacer = pacer
         self.libraryConfiguration = libraryConfiguration
+        self.mountedSeriesRoot = mountedSeriesRoot
         self.makeLister = makeLister
     }
 
@@ -616,11 +619,13 @@ actor ShareScanner {
                     index += 1
                     listingRequests += 1
                     let configuration = libraryConfiguration
+                    let mountedSeriesRoot = self.mountedSeriesRoot
                     group.addTask {
                         await Self.processDirectory(
                             entry,
                             using: lister,
-                            libraryConfiguration: configuration
+                            libraryConfiguration: configuration,
+                            mountedSeriesRoot: mountedSeriesRoot
                         )
                     }
                 }
@@ -958,7 +963,11 @@ actor ShareScanner {
             scanGeneration: scanGeneration
         )
         let configurationApplied: Bool
-        if externalContextChanged {
+        if externalContextChanged, mountedSeriesRoot != nil, storedConfiguration != nil, anyListingFailed {
+            // Unreachable directories may still contain rows classified under
+            // the old grouping. Keep the previous marker so the walk retries.
+            configurationApplied = false
+        } else if externalContextChanged {
             configurationApplied = await store.resetExternalEnrichment(
                 scanGeneration: scanGeneration
             )
@@ -1069,7 +1078,8 @@ actor ShareScanner {
     static func processDirectory(
         _ frontier: FrontierEntry,
         using lister: ScanLister,
-        libraryConfiguration: MediaShareLibraryConfiguration? = nil
+        libraryConfiguration: MediaShareLibraryConfiguration? = nil,
+        mountedSeriesRoot: String? = nil
     ) async -> DirResult {
         let dir = frontier.relPath
         let entries: [RemoteFileEntry]
@@ -1104,7 +1114,8 @@ actor ShareScanner {
             if var asset = asset(
                 relPath: disc.indexPath,
                 entry: disc.index,
-                libraryConfiguration: libraryConfiguration
+                libraryConfiguration: libraryConfiguration,
+                mountedSeriesRoot: mountedSeriesRoot
             ) {
                 asset.size = 0
                 asset.metadataRoot = ShareBluRayFolder.contentDirectory(disc.indexPath)
@@ -1147,7 +1158,8 @@ actor ShareScanner {
                 guard let parsed = asset(
                     relPath: childPath,
                     entry: entry,
-                    libraryConfiguration: libraryConfiguration
+                    libraryConfiguration: libraryConfiguration,
+                    mountedSeriesRoot: mountedSeriesRoot
                 ) else {
                     continue
                 }
@@ -1488,13 +1500,15 @@ actor ShareScanner {
     static func asset(
         relPath: String,
         entry: RemoteFileEntry,
-        libraryConfiguration: MediaShareLibraryConfiguration?
+        libraryConfiguration: MediaShareLibraryConfiguration?,
+        mountedSeriesRoot: String? = nil
     ) -> CatalogAsset? {
         let name = entry.name
         let explicitIDs = ShareMediaParser.embeddedProviderIDs(relPath: relPath)
         guard let classification = ShareMediaParser.classify(
             relPath: relPath,
-            configuration: libraryConfiguration
+            configuration: libraryConfiguration,
+            mountedSeriesRoot: mountedSeriesRoot
         ) else {
             return nil
         }
@@ -1534,11 +1548,11 @@ actor ShareScanner {
                 seriesKey: ShareCatalogID.seriesKey(fromTitle: ep.series, providerTag: ep.providerTag),
                 season: ep.season, episode: ep.episode,
                 movieKey: nil, movieTitleKey: nil,
-                explicitProviderIDs: explicitIDs,
-                metadataRoot: seriesMetadataRoot(
+                explicitProviderIDs: ep.mountedIdentityPath.map(ShareMediaParser.embeddedProviderIDs) ?? explicitIDs,
+                metadataRoot: mountedSeriesRoot == nil ? seriesMetadataRoot(
                     relPath: relPath,
                     libraryConfiguration: libraryConfiguration
-                ),
+                ) : nil,
                 sourceFileID: entry.stableFileID
             )
         }
@@ -1588,12 +1602,16 @@ actor ShareScanner {
         return stem == "sample" || stem.hasSuffix("-sample") || stem.hasSuffix(".sample") || stem.hasSuffix(" sample")
     }
 
-    private var classificationFingerprint: String {
+    nonisolated var classificationFingerprint: String {
         guard let libraryConfiguration else { return "legacy" }
-        return [
+        var components = [
             libraryConfiguration.contentType.rawValue,
             libraryConfiguration.usesAnimeMetadata ? "anime" : "standard",
-        ].joined(separator: ":")
+        ]
+        if let mountedSeriesRoot {
+            components += ["mounted-series-v1", mountedSeriesRoot]
+        }
+        return components.joined(separator: ":")
     }
 
     private static func displayTitle(forFileName name: String) -> String {

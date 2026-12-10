@@ -9,19 +9,23 @@ public final class NativeProgressivePlaybackAsset {
     public let asset: AVURLAsset
     public var diskReadAhead: EngineDiskReadAhead? { readAheadStatus() }
     public var sourceDownloadByteCount: Int64? { bytesReceived() }
+    public var sourceRangeDiagnosticReport: String? { rangeReport() }
 
     private let readAheadStatus: @MainActor () -> EngineDiskReadAhead?
     private let bytesReceived: @MainActor () -> Int64?
+    private let rangeReport: @MainActor () -> String?
     private let closeLoader: @MainActor () -> Void
 
     public init(
         asset: AVURLAsset, diskReadAhead: @escaping @MainActor () -> EngineDiskReadAhead?,
         bytesReceived: @escaping @MainActor () -> Int64?,
+        sourceRangeDiagnosticReport: @escaping @MainActor () -> String? = { nil },
         close: @escaping @MainActor () -> Void
     ) {
         self.asset = asset
         readAheadStatus = diskReadAhead
         self.bytesReceived = bytesReceived
+        self.rangeReport = sourceRangeDiagnosticReport
         closeLoader = close
     }
 

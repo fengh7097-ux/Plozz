@@ -441,7 +441,16 @@
 
     private struct UpcomingFeedStatus: View {
         let model: UpcomingFeedModel
+        @Environment(\.locale) private var locale
         @Environment(\.plozzSeerConnected) private var seerConnected
+
+        private var bookmarkInstructions: Text {
+            let language = locale.language
+            if language.languageCode?.identifier == "zh", language.script?.identifier != "Hant" {
+                return Text(verbatim: "打开电影或剧集的详情页，选择书签图标加入片单。")
+            }
+            return Text("Open a movie or show and select the bookmark to add it to your Watchlist.")
+        }
 
         var body: some View {
             let releases = upcomingAgendaReleases(model.releases)
@@ -475,13 +484,23 @@
                     Text("Some sources couldn't refresh.").foregroundStyle(.secondary)
                     Button("Retry") { model.refreshRevision += 1 }
                 }
-            } else if visibleReleases.isEmpty {
-                ContentUnavailableView(
-                    "Nothing upcoming yet", systemImage: "calendar",
-                    description: seerConnected
-                        ? Text("Shows and movies you watch, watchlist, or request appear here.")
-                        : Text("Shows and movies you watch or watchlist appear here.")
-                )
+            } else if visibleReleases.isEmpty, let hasTrackedTitles = model.hasTrackedTitles {
+                ContentUnavailableView {
+                    if hasTrackedTitles {
+                        Label("Nothing upcoming yet", systemImage: "calendar")
+                    } else {
+                        Label("Your Watchlist is empty", systemImage: "bookmark")
+                    }
+                } description: {
+                    VStack(spacing: 8) {
+                        if !hasTrackedTitles { bookmarkInstructions }
+                        if seerConnected {
+                            Text("Shows and movies you watch, watchlist, or request appear here.")
+                        } else {
+                            Text("Shows and movies you watch or watchlist appear here.")
+                        }
+                    }
+                }
             }
         }
     }

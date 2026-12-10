@@ -699,6 +699,15 @@ public actor ShareCatalogCoordinator: ShareCatalogCoordinating {
         return await runtime.store.sourceFileID(for: relativePath)
     }
 
+    /// Corrections can only attach to a catalog built with the current grouping
+    /// policy. Old or partially migrated indexes can contain mixed series.
+    package func hasCurrentClassification(accountKey: String) async -> Bool {
+        guard let runtime = runtimes[accountKey], runtime.isActive, let scanner = runtime.scanner else {
+            return false
+        }
+        return await runtime.store.meta("library_configuration") == scanner.classificationFingerprint
+    }
+
     /// Return the shared catalog store for a share, creating it (and a dedicated
     /// scan transport session + scanner + enricher) on first use, and kicking a
     /// throttled background scan followed by enrichment. The scan browser is
@@ -712,6 +721,8 @@ public actor ShareCatalogCoordinator: ShareCatalogCoordinating {
         sessionFactory: ShareTransportSessionFactory?,
         listDirectory: (@Sendable (String) async throws -> [RemoteFileEntry])? = nil
     ) async -> ShareCatalogStore {
+        let mountedSeriesRoot = listDirectory != nil && libraryConfiguration?.contentType == .tvShows
+            ? libraryConfiguration?.name : nil
         while true {
             if let invalidationTask = runtimes[accountKey]?.invalidationTask {
                 await invalidationTask.value
@@ -789,6 +800,7 @@ public actor ShareCatalogCoordinator: ShareCatalogCoordinating {
                        != libraryConfiguration?.contentType
                        || scanner.libraryConfiguration?.usesAnimeMetadata
                        != libraryConfiguration?.usesAnimeMetadata
+                       || scanner.mountedSeriesRoot != mountedSeriesRoot
                ) {
                 if libraryConfiguration?.contentType == .personalVideos {
                     let staleLocalEnricher = runtime.localEnricher
@@ -863,6 +875,7 @@ public actor ShareCatalogCoordinator: ShareCatalogCoordinating {
                     store: store, shareID: accountKey, name: displayName,
                     reporter: reporter, pacer: runtime.pacer,
                     libraryConfiguration: libraryConfiguration,
+                    mountedSeriesRoot: mountedSeriesRoot,
                     makeLister: makeLister
                 )
                 runtime.scannerID = UUID()

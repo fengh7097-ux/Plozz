@@ -13,6 +13,7 @@ public actor UpcomingFeedCache {
     public struct Snapshot: Codable, Sendable {
         public var releases: [UpcomingRelease]
         public var failedSourceCount: Int
+        public var hasTrackedTitles: Bool?
         public var savedAt: Date
         var scope: String
     }
@@ -43,6 +44,7 @@ public actor UpcomingFeedCache {
 
     public func save(
         releases: [UpcomingRelease], failedSourceCount: Int,
+        hasTrackedTitles: Bool? = nil,
         scope: String, namespace: String?, savedAt: Date
     ) {
         guard let directory, let file = file(namespace: namespace) else { return }
@@ -54,6 +56,7 @@ public actor UpcomingFeedCache {
             }
             let snapshot = Snapshot(
                 releases: sanitized, failedSourceCount: failedSourceCount,
+                hasTrackedTitles: hasTrackedTitles,
                 savedAt: savedAt, scope: Self.digest(scope)
             )
             let data = try JSONEncoder().encode(snapshot)

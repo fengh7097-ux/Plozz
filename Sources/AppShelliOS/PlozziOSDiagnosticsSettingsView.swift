@@ -3,6 +3,7 @@ import CoreModels
 import CoreNetworking
 import CoreUI
 import CrashReporting
+import FeaturePlayback
 import FeatureSettings
 import Foundation
 import SwiftUI
@@ -98,6 +99,8 @@ private struct PlozziOSRecentActivityView: View {
     @State private var selectedCategory: String? = nil
     @State private var searchText = ""
     @State private var justCopied = false
+    @State private var copiedPlayback = false
+    @Environment(\.locale) private var locale
 
     /// Distinct categories present, for the filter menu.
     private var categories: [String] {
@@ -121,6 +124,26 @@ private struct PlozziOSRecentActivityView: View {
 
     var body: some View {
         List {
+            if let playbackReport = PlaybackSourceDiagnostics.lastReport() {
+                Section {
+                    Button {
+                        UIPasteboard.general.string = playbackReport
+                        copiedPlayback = true
+                    } label: {
+                        Label {
+                            if copiedPlayback {
+                                Text("Copied")
+                            } else {
+                                Text(verbatim: locale.language.languageCode?.identifier == "zh"
+                                     ? "复制最近一次播放诊断"
+                                     : "Copy Latest Playback Diagnostics")
+                            }
+                        } icon: {
+                            Image(systemName: copiedPlayback ? "checkmark" : "doc.on.doc")
+                        }
+                    }
+                }
+            }
             if filtered.isEmpty {
                 ContentUnavailableView(
                     entries.isEmpty ? "No Recent Activity" : "No Matches",

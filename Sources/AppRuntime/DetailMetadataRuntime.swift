@@ -2,12 +2,12 @@ import CoreModels
 import CoreSecureStore
 import MetadataKit
 
-enum HouseholdMetadataRuntime {
+package enum HouseholdMetadataRuntime {
     private static let keys = TMDBUserKeyStore(
         secureStore: KeychainStore(service: "com.plozz.app.household")
     )
 
-    static func providerConfig() -> MetadataProviderConfig {
+    package static func providerConfig() -> MetadataProviderConfig {
         MetadataProviderConfig.resolved().withUserToken(keys.load())
     }
 }

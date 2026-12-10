@@ -107,6 +107,113 @@ public struct TMDbMetadataProvider: ArtworkProvider {
         let tvdb_id: Int?
     }
 
+    package struct SeasonEpisode: Sendable {
+        package let id: Int
+        package let title: String?
+        package let overview: String?
+        package let stillURL: URL?
+    }
+
+    /// Match a season against an already identified series and the caller's
+    /// local episode coordinates. This is reference metadata, never a roster
+    /// of playable items.
+    package func seasonEpisodes(
+        seriesID: Int,
+        season: Int,
+        episodeNumbers: Set<Int>,
+        language: String,
+        originalLanguage: String? = nil
+    ) async throws -> [Int: SeasonEpisode] {
+        guard seriesID > 0, season >= 0 else { throw AppError.invalidResponse }
+        guard isEnabled, !episodeNumbers.isEmpty else { return [:] }
+        let language = Self.textLanguageTag(language)
+        let path = "/3/tv/\(seriesID)/season/\(season)"
+        let localized = try await seasonRecords(
+            path: path, season: season, episodeNumbers: episodeNumbers, language: language
+        )
+        var original: [Int: SeasonEpisode] = [:]
+        if localized.values.contains(where: { $0.title == nil || $0.overview == nil }) {
+            let fallback = await seasonFallbackLanguage(seriesID: seriesID, originalLanguage: originalLanguage)
+            if fallback.caseInsensitiveCompare(language) != .orderedSame {
+                original = (try? await seasonRecords(
+                    path: path, season: season, episodeNumbers: episodeNumbers, language: fallback
+                )) ?? [:]
+            }
+        }
+        try Task.checkCancellation()
+        return localized.reduce(into: [:]) { result, entry in
+            let (number, localized) = entry
+            let candidate = original[number]
+            let fallback = candidate?.id == localized.id ? candidate : nil
+            result[number] = SeasonEpisode(
+                id: localized.id,
+                title: localized.title ?? fallback?.title,
+                overview: localized.overview ?? fallback?.overview,
+                stillURL: localized.stillURL ?? fallback?.stillURL
+            )
+        }
+    }
+
+    private func seasonRecords(
+        path: String, season: Int, episodeNumbers: Set<Int>, language: String
+    ) async throws -> [Int: SeasonEpisode] {
+        try Task.checkCancellation()
+        guard let url = url(path, language: language),
+              let response = try await detailResponse(SeasonResponse.self, url: url) else { return [:] }
+        guard response.season_number == season else { throw MetadataDiscoveryHTTPError.invalidResponse }
+        let valid = response.episodes.filter {
+            $0.id > 0 && $0.season_number == season && $0.episode_number > 0
+                && episodeNumbers.contains($0.episode_number)
+        }
+        return Dictionary(grouping: valid, by: \.episode_number).compactMapValues { values in
+            guard values.count == 1, let record = values.first else { return nil }
+            let path = record.still_path?.tmdbNonEmpty
+            return SeasonEpisode(
+                id: record.id,
+                title: record.name?.tmdbNonEmpty,
+                overview: record.overview?.tmdbNonEmpty,
+                stillURL: path.flatMap { $0.hasPrefix("/") ? URL(string: "\(imageBase)/w780\($0)") : nil }
+            )
+        }
+    }
+
+    private func seasonFallbackLanguage(seriesID: Int, originalLanguage: String?) async -> String {
+        if let originalLanguage = Self.normalizedLanguage(originalLanguage) {
+            return Self.textLanguageTag(originalLanguage)
+        }
+        if let url = url("/3/tv/\(seriesID)"),
+           let series = try? await detailResponse(SearchResult.self, url: url),
+           series.id == seriesID, let language = Self.normalizedLanguage(series.original_language) {
+            return Self.textLanguageTag(language)
+        }
+        return "en"
+    }
+
+    static func textLanguageTag(_ language: String) -> String {
+        let tag = language.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "_", with: "-")
+        let locale = Locale(identifier: tag)
+        if locale.language.languageCode?.identifier == "zh" {
+            let traditional = locale.language.script?.identifier == "Hant"
+                || ["TW", "HK", "MO"].contains(locale.region?.identifier ?? "")
+            return traditional ? "zh-TW" : "zh-CN"
+        }
+        return tag.isEmpty ? "en" : tag
+    }
+
+    private struct SeasonResponse: Decodable, Sendable {
+        let season_number: Int
+        let episodes: [Episode]
+
+        struct Episode: Decodable, Sendable {
+            let id: Int
+            let season_number: Int
+            let episode_number: Int
+            let name: String?
+            let overview: String?
+            let still_path: String?
+        }
+    }
+
     /// Trailer links from TMDB's documented videos API; no YouTube requests or media extraction.
     public func trailerVideoIDs(for query: MetadataQuery, limit: Int = 6) async throws -> [String] {
         guard isEnabled, limit > 0,
@@ -576,6 +683,12 @@ public struct TMDbMetadataProvider: ArtworkProvider {
             return String(id)
         }
         return nil
+    }
+
+    package func exactSeriesID(for series: MediaItem, language: String) async throws -> Int? {
+        guard isEnabled, series.kind == .series else { return nil }
+        let query = MetadataQuery(series).forMetadataLanguage(Self.textLanguageTag(language))
+        return try await detailID(for: query).flatMap { Int($0) }
     }
 
     private func detailResponse<Value: Decodable & Sendable>(_ type: Value.Type, url: URL) async throws -> Value? {

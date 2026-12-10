@@ -55,16 +55,32 @@ public struct GuangyaLibraryMount: Codable, Equatable, Sendable {
     /// Reclassifying a folder replaces its index. Other selected folders keep theirs.
     @discardableResult
     static func upsert(_ mount: Self, accountID: String) throws -> Self? {
+        try upsert([mount], accountID: accountID).first
+    }
+
+    static func upsert(_ selection: [Self], accountID: String) throws -> [Self] {
         try lock.withLock {
             var mounts = read(accountID)
-            let previous = mounts.first { $0.folderID == mount.folderID }
-            if let index = mounts.firstIndex(where: { $0.folderID == mount.folderID }) {
-                mounts[index] = mount
-            } else {
-                mounts.append(mount)
+            var replaced: [Self] = []
+            for mount in selection {
+                if let index = mounts.firstIndex(where: { $0.folderID == mount.folderID }) {
+                    replaced.append(mounts[index])
+                    mounts[index] = mount
+                } else {
+                    mounts.append(mount)
+                }
             }
             UserDefaults.standard.set(try JSONEncoder().encode(mounts), forKey: key(accountID))
-            return previous
+            return replaced
+        }
+    }
+
+    static func remove(_ mount: Self, accountID: String) throws {
+        try lock.withLock {
+            var mounts = read(accountID)
+            guard let index = mounts.firstIndex(of: mount) else { throw AppError.notFound }
+            mounts.remove(at: index)
+            UserDefaults.standard.set(try JSONEncoder().encode(mounts), forKey: key(accountID))
         }
     }
 

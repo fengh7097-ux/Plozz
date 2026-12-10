@@ -1,3 +1,4 @@
+import CoreModels
 import XCTest
 @testable import ProviderShare
 
@@ -5,6 +6,38 @@ import XCTest
 /// bare-numbered anime/TV must read as episodes when the folder tree says "series",
 /// while movies whose title ends in a number must stay movies in a movie context.
 final class ShareMediaParserTests: XCTestCase {
+    func testMountedTVDoesNotGiveUnrelatedNamedFilesTheCollectionTitleOrID() {
+        let configuration = MediaShareLibraryConfiguration(name: "云盘", contentType: .tvShows)
+        let folder = "影视资源库 [tmdb-9999]"
+        let paths = [
+            "\(folder)/斯巴达克斯 Spartacus (2011) - S00E01.mkv",
+            "\(folder)/另一部剧 (2020) - S00E01.mkv",
+        ]
+        let episodes = paths.compactMap { path -> ShareMediaParser.Episode? in
+            guard case .episode(let episode) = ShareMediaParser.classify(
+                relPath: path, configuration: configuration, mountedSeriesRoot: configuration.name
+            ) else { return nil }
+            return episode
+        }
+        XCTAssertEqual(episodes.map(\.series), ["斯巴达克斯 Spartacus", "另一部剧"])
+        XCTAssertEqual(episodes.map(\.season), [0, 0])
+        XCTAssertTrue(episodes.allSatisfy { $0.providerTag == nil })
+    }
+
+    func testMountedTVUsesTheNamedShowFolderForUntitledEpisodes() {
+        let configuration = MediaShareLibraryConfiguration(name: "斯巴达克斯", contentType: .tvShows)
+        let filenames = ["第二季/斯巴达克斯 Spartacus - S02E01.mkv", "第二季/02.mkv"]
+        let episodes = filenames.compactMap { path -> ShareMediaParser.Episode? in
+            guard case .episode(let episode) = ShareMediaParser.classify(
+                relPath: path, configuration: configuration, mountedSeriesRoot: configuration.name
+            ) else { return nil }
+            return episode
+        }
+        XCTAssertEqual(episodes.map(\.series), ["斯巴达克斯", "斯巴达克斯"])
+        XCTAssertEqual(episodes.map(\.season), [2, 2])
+        XCTAssertEqual(episodes.map(\.episode), [1, 2])
+    }
+
     func testISODiscImagesArePlayableAndKeepFilenameClassification() {
         for name in ["Film (2024).iso", "Film (2024).ISO", "Film (2024).Iso"] {
             XCTAssertTrue(ShareMediaParser.isVideoFile(name))

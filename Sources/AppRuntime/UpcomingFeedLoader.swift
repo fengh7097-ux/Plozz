@@ -152,7 +152,8 @@ public enum UpcomingFeedLoader {
                             .formUnion(interests(for: pair.0))
                     }
                 },
-                failedEpisodeStateTitles: Set(batches.filter(\.failed).compactMap { $0.releases.first?.titleKey })
+                failedEpisodeStateTitles: Set(batches.filter(\.failed).compactMap { $0.releases.first?.titleKey }),
+                hasTrackedTitles: !titles.isEmpty
             )
         }
 
@@ -220,6 +221,7 @@ public enum UpcomingFeedLoader {
                     combined.failedTitleInterests[key, default: []].formUnion(interests)
                 }
                 combined.requestsFailed = combined.requestsFailed || snapshot.requestsFailed
+                combined.hasTrackedTitles = combined.hasTrackedTitles || snapshot.hasTrackedTitles
             }
             try await checkScope(isCurrent)
             combined.releases = UpcomingReleaseBuilder.merging(combined.releases)

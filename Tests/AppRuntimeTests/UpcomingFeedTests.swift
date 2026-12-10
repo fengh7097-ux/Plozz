@@ -90,6 +90,27 @@ final class UpcomingFeedTests: XCTestCase {
         }
     }
 
+    func testTracksShowsFromEachInterestEvenWhenNoReleaseDatesAreAvailable() async throws {
+        let show = MediaItem(id: "tracked-show", title: "Tracked Show", kind: .series)
+        var watched = show
+        watched.hasBeenPlayed = true
+        let provider = UpcomingFixtureProvider(kind: .jellyfin, items: [watched])
+        let account = ResolvedAccount(account: Account(id: "account", from: provider.session), provider: provider)
+        let interests: [UpcomingInterest?] = [nil, .watching, .watchlist, .requested]
+
+        for interest in interests {
+            let snapshot = try await UpcomingFeedLoader.load(
+                accounts: interest == .watching ? [account] : [],
+                watchlist: interest == .watchlist ? [show] : [], regionCode: nil, interval: Self.interval,
+                requestedTitles: { interest == .requested ? [show] : [] }, isCurrent: { true },
+                schedule: { _, _ in [] }
+            )
+            XCTAssertTrue(snapshot.releases.isEmpty)
+            XCTAssertEqual(snapshot.failedSourceCount, 0)
+            XCTAssertEqual(snapshot.hasTrackedTitles, interest != nil)
+        }
+    }
+
     func testSourcesWithoutReleaseLibrariesDoNotLoadUnrelatedHistory() async throws {
         let episode = Self.episode()
         let savedShow = MediaItem(id: "saved-show", title: "Saved show", kind: .series)
@@ -735,6 +756,38 @@ final class UpcomingFeedTests: XCTestCase {
             return .init()
         }
         XCTAssertTrue(restored.releases.isEmpty)
+    }
+
+    func testEmptyCalendarRestoresTrackedTitlesWithoutRefreshing() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let cache = UpcomingFeedCache(directory: directory)
+        let model = UpcomingFeedModel(cache: cache)
+        await model.refresh(scope: "original", namespace: nil, cacheScope: "scope", isCurrent: { true }) {
+            .init(hasTrackedTitles: true)
+        }
+
+        let restored = UpcomingFeedModel(cache: cache)
+        await restored.refresh(scope: "restored", namespace: nil, cacheScope: "scope", isCurrent: { true }) {
+            XCTFail("A fresh result without dates still knows whether the viewer tracks titles")
+            return .init()
+        }
+        XCTAssertTrue(restored.releases.isEmpty)
+        XCTAssertEqual(restored.hasTrackedTitles, true)
+    }
+
+    func testLegacyEmptyCacheRefreshesToDetermineWhetherTitlesAreTracked() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let cache = UpcomingFeedCache(directory: directory)
+        await cache.save(releases: [], failedSourceCount: 0, scope: "scope", namespace: nil, savedAt: Date())
+
+        let model = UpcomingFeedModel(cache: cache)
+        await model.refresh(scope: "runtime", namespace: nil, cacheScope: "scope", isCurrent: { true }) {
+            .init(hasTrackedTitles: true)
+        }
+        XCTAssertTrue(model.releases.isEmpty)
+        XCTAssertEqual(model.hasTrackedTitles, true)
     }
 
     func testExplicitInvalidationCannotBeSatisfiedByFreshDiskCache() async throws {

@@ -59,6 +59,22 @@ final class GuangyaLibrarySelectionTests: XCTestCase {
         try await seed("Arrival (2016).mkv", in: movies)
         try await seed("Severance/Season 01/Severance S01E01.mkv", in: shows)
 
+        let store = await coordinator.store(
+            accountKey: shows.catalogKey(accountID: accountID), displayName: shows.title,
+            credentialRevision: context.credentialRevision, libraryConfiguration: shows.configuration,
+            scheduleScan: false, sessionFactory: nil, listDirectory: { _ in [] }
+        )
+        let recorded = await store.upsertPlayablePaths(["Still unclassified.mkv"], scanID: 1)
+        XCTAssertTrue(recorded)
+        let partial = try await provider.completedScanCounts(shows)
+        XCTAssertNil(partial)
+        let finished = await store.finalizePlayableInventory(inScan: 1)
+        XCTAssertTrue(finished)
+        let summary = try await provider.completedScanCounts(shows)
+        XCTAssertEqual(summary?.discovered, 2)
+        XCTAssertEqual(summary?.indexed, 1)
+        XCTAssertEqual(summary?.unindexed, 1)
+
         let libraryRecent = try await provider.libraryRecentlyAddedPage(in: libraries[0].id, kind: .movie,
                                                                         startIndex: 0, limit: 10)
         let allRecent = try await provider.latest(limit: 10)
@@ -90,6 +106,35 @@ final class GuangyaLibrarySelectionTests: XCTestCase {
         XCTAssertEqual(try GuangyaLibraryMount.upsert(updated, accountID: accountID), old)
         XCTAssertEqual(GuangyaLibraryMount.loadAll(accountID: accountID), [updated, shows])
     }
+
+    func testNestedFolderSelectionsAreSavedTogetherOnlyAfterEveryFolderIsValidated() async throws {
+        let accountID = UUID().uuidString
+        defer { _ = GuangyaLibraryMount.removeAll(accountID: accountID) }
+        let session = UserSession(
+            server: MediaServer(id: "test", name: "Test", baseURL: URL(string: "https://example.invalid")!, provider: .guangya),
+            userID: "user", userName: "Test", deviceID: "device", accessToken: ""
+        )
+        let provider = GuangyaProvider(
+            context: .init(session: session, accountID: accountID, credentialRevision: .init()),
+            credentials: FixtureGrant(), catalogCoordinator: ShareCatalogCoordinator(initialWorkScope: .paused),
+            transport: FixtureTransport()
+        )
+        let root = try await provider.folder(GuangyaProvider.rootID, page: 0)
+        let shows = try XCTUnwrap(root.items.first { $0.title == "电视剧" })
+        let children = try await provider.folder(shows.id, page: 0)
+        XCTAssertEqual(children.items.map(\.title), ["剧集甲", "剧集乙"])
+        let mounts = children.items.map { GuangyaLibraryMount(folderID: $0.id, title: $0.title, content: .tvShows) }
+        let stale = GuangyaLibraryMount(folderID: "stale", title: "未知", content: .tvShows)
+
+        XCTAssertThrowsError(try provider.configureLibraries(mounts + [stale]))
+        XCTAssertEqual(provider.libraryMounts, [])
+        XCTAssertEqual(try provider.configureLibraries(mounts), [])
+        XCTAssertEqual(provider.libraryMounts, mounts)
+        XCTAssertEqual(try provider.configureLibraries(mounts), [])
+        XCTAssertEqual(provider.libraryMounts, mounts)
+        try provider.removeLibrary(mounts[0])
+        XCTAssertEqual(provider.libraryMounts, [mounts[1]])
+    }
 }
 
 private struct FixtureGrant: RotatingCredentialStoring {
@@ -109,11 +154,16 @@ private actor FixtureTransport: HTTPTransport {
         let body = try JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any]
         let parent = try XCTUnwrap(body?["parentId"] as? String)
         parents.append(parent)
-        guard parent == "" else { throw AppError.invalidResponse }
-        var rows = [("shared", "来自分享"), ("films", "电影"), ("shows", "电视剧")].map { id, name in
+        let folders: [(String, String)]
+        switch parent {
+        case "": folders = [("shared", "来自分享"), ("films", "电影"), ("shows", "电视剧")]
+        case "shows": folders = [("show-a", "剧集甲"), ("show-b", "剧集乙")]
+        default: throw AppError.invalidResponse
+        }
+        var rows = folders.map { id, name in
             ["fileId": id, "fileName": name, "resType": "2"]
         }
-        rows.append(["fileId": "loose", "fileName": "Loose.mkv", "resType": "1"])
+        if parent.isEmpty { rows.append(["fileId": "loose", "fileName": "Loose.mkv", "resType": "1"]) }
         return (try JSONSerialization.data(withJSONObject: ["data": ["list": rows, "hasMore": false]]), 200)
     }
 }

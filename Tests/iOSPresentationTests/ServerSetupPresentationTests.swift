@@ -4,6 +4,7 @@ import CoreUI
 import FeatureAuth
 import FeatureSettings
 import FeatureSyncSetup
+import ProviderGuangya
 import SwiftUI
 import UIKit
 import Vision
@@ -12,6 +13,49 @@ import XCTest
 
 @MainActor
 final class ServerSetupPresentationTests: XCTestCase {
+    func testGuangyaFolderAccessDuringSetupRequiresTheLiveLibrarySelection() async throws {
+        let suite = "GuangyaFolderAccess.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let profiles = ProfileStore(defaults: defaults)
+        profiles.setFirstRunProfileSetupComplete(true)
+        let accounts = AccountStore(secureStore: InMemorySecureStore())
+        let app = PlozziOSAppModel(appAdmissionStore: AppAdmissionStore(defaults: defaults),
+                                   accountStore: accounts, profileStore: profiles)
+        let account = Account(
+            server: .init(id: "guangya-test", name: "Guangya", baseURL: URL(string: "https://example.invalid")!, provider: .guangya),
+            userID: "fixture", userName: "Fixture", deviceID: "device"
+        )
+        let storedGrant = #"{"subject":"fixture","accessToken":"fixture","refreshToken":"fixture"}"#
+        XCTAssertTrue(app.persist([account.session(token: storedGrant)]))
+        for _ in 0..<200 where app.pendingLibrarySelection == nil { await Task.yield() }
+        let choice = try XCTUnwrap(app.pendingLibrarySelection)
+        let accountID = try XCTUnwrap(choice.accountIDs.first)
+        let provider = try XCTUnwrap(app.accountsProviders.provider(forAccountID: accountID) as? GuangyaProvider)
+        let generation = choice.profileGeneration
+
+        XCTAssertFalse(app.isActiveProfileAuthorized)
+        XCTAssertFalse(app.canBrowseGuangya(provider, generation: generation, selectionID: nil))
+        XCTAssertFalse(app.canBrowseGuangya(provider, generation: generation, selectionID: UUID()))
+        XCTAssertFalse(app.canBrowseGuangya(provider, generation: generation + 1, selectionID: choice.id))
+        XCTAssertTrue(app.canBrowseGuangya(provider, generation: generation, selectionID: choice.id))
+        app.completeLibrarySelection()
+        XCTAssertFalse(app.canBrowseGuangya(provider, generation: generation, selectionID: choice.id))
+    }
+
+    func testGuangyaBatchSelectionKeepsFoldersAcrossBranchesAndAvoidsOverlappingRoots() {
+        let selection = GuangyaFolderSelection(generation: 0, librarySelectionID: nil)
+        let subfolder = GuangyaFolderSelection.Folder(id: "nested", title: "Season 1", ancestors: ["root", "shows"])
+        let sibling = GuangyaFolderSelection.Folder(id: "films", title: "Films", ancestors: ["root"])
+        let ancestor = GuangyaFolderSelection.Folder(id: "shows", title: "Shows", ancestors: ["root"])
+        selection.toggle(subfolder)
+        selection.toggle(sibling)
+        XCTAssertEqual(selection.folders.map(\.id), ["nested", "films"])
+        selection.toggle(ancestor)
+        selection.toggle(subfolder)
+        XCTAssertEqual(selection.folders.map(\.id), ["films", "shows"])
+    }
+
     func testNewProfileOpensOnProviderChoicesAndChoosesLibrariesOnlyAfterConnecting() async throws {
         let suite = "PhoneProfileSource.\(UUID())"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

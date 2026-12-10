@@ -110,8 +110,8 @@ struct PresentationHostApp: App {
         model.settings.transparency.preference =
             ProcessInfo.processInfo.arguments.contains("--opaque-navigation") ? .off : .system
         model.settings.playback.settings = .default
-        if ProcessInfo.processInfo.arguments.contains("--reset-read-ahead") {
-            PlaybackReadAheadStore().save(.default)
+        if ProcessInfo.processInfo.arguments.contains("--reset-disk-read-ahead") {
+            UserDefaults.standard.removeObject(forKey: DiskReadAheadLimit.storageKey)
         }
         if ProcessInfo.processInfo.arguments.contains("--silo-streaming") {
             model.settings.playback.settings.streaming.codec = .preferHEVC

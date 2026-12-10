@@ -1579,7 +1579,7 @@ final class NativeSettingsToggleTests: XCTestCase {
         return text
     }
 
-    func testBufferControlsShowIndependentDeviceSelectionsAtPhoneAndTabletWidths() async throws {
+    func testDiskAndLiveBufferShowIndependentDeviceSelectionsAtPhoneAndTabletWidths() async throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
             .first { $0.activationState == .foregroundActive })
         let previous = scene.windows.first(where: \.isKeyWindow)
@@ -1593,13 +1593,13 @@ final class NativeSettingsToggleTests: XCTestCase {
             defaults.removePersistentDomain(forName: suite)
         }
         for width: CGFloat in [390, 834] {
-            PlaybackReadAheadStore(defaults: defaults).save(.automatic)
+            defaults.removeObject(forKey: DiskReadAheadLimit.storageKey)
             LivePlaybackBufferStore(defaults: defaults).save(.automatic)
             window.frame = CGRect(x: 0, y: 0, width: width, height: 900)
             window.rootViewController = UIHostingController(rootView:
                 List {
                     SettingsSectionGroup("Video") {
-                        PlaybackReadAheadControl(defaults: defaults)
+                        DiskReadAheadControl(defaults: defaults)
                         LivePlaybackBufferControl(defaults: defaults)
                     }
                     .connectedCard(first: false, last: true)
@@ -1610,14 +1610,14 @@ final class NativeSettingsToggleTests: XCTestCase {
             window.makeKeyAndVisible()
             try await settle(window)
             let initial = try captureText(window, name: "automatic-buffers-\(Int(width))")
-            XCTAssertTrue(initial.contains("Video buffer"), initial)
+            XCTAssertTrue(initial.contains("500 MB"), initial)
             XCTAssertTrue(initial.contains("Live TV buffer"), initial)
             XCTAssertTrue(initial.contains("Automatic"), initial)
-            PlaybackReadAheadStore(defaults: defaults).save(.oneMinute)
+            defaults.set(2_000, forKey: DiskReadAheadLimit.storageKey)
             LivePlaybackBufferStore(defaults: defaults).save(.thirtySeconds)
             try await settle(window)
             let selected = try captureText(window, name: "selected-buffers-\(Int(width))")
-            XCTAssertTrue(selected.contains("1 minute"), selected)
+            XCTAssertTrue(selected.contains("2 GB"), selected)
             XCTAssertTrue(selected.contains("30 seconds"), selected)
         }
     }

@@ -354,6 +354,9 @@ struct PlaybackDiagnosticsOverlay: View {
                 if let sourceAheadBytes = cache.sourceAheadBytes {
                     row(Text(verbatim: "连续预读"), Text(verbatim: sourceAheadBytes.formatted(format)))
                 }
+                if let activeRequests = cache.sourceActiveRequests {
+                    row(Text(verbatim: "并发读取"), Text(verbatim: activeRequests.formatted(.number.locale(locale))))
+                }
                 if let target = cache.targetSeconds, target.isFinite, target > 0 {
                     row(LocalizedStringResource("Read-ahead target", comment: "Requested buffer duration, not the amount already buffered."),
                         Duration.seconds(target).formatted(

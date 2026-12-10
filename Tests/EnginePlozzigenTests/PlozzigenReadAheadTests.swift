@@ -22,6 +22,17 @@ final class PlozzigenReadAheadTests: XCTestCase {
         XCTAssertNil(PlozzigenVideoEngine.onDemandLoadOptions().forwardBufferSegments)
     }
 
+    #if os(iOS)
+    func testIOSLoadLeavesForwardFillingToTheOriginalByteStore() throws {
+        let engine = try PlozzigenVideoEngine(readAheadPreference: { .maximumAvailable })
+        let options = engine.onDemandLoadOptions(
+            for: PlaybackRequest(item: item, streamURL: remoteURL)
+        )
+        XCTAssertFalse(options.softwareVODPacketReadAheadEnabled)
+        XCTAssertNil(options.forwardBufferSegments)
+        XCTAssertNil(options.sessionCacheByteBudget)
+    }
+    #else
     func testEachNewLoadReadsCurrentDevicePreferenceAndKeepsPriorOptionsUnchanged() throws {
         let suite = "PlozzigenReadAheadTests.\(UUID())"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -69,6 +80,7 @@ final class PlozzigenReadAheadTests: XCTestCase {
             for: PlaybackRequest(item: item, streamURL: remoteURL)
         ).forwardBufferSegments, 150)
     }
+    #endif
 
     func testLocalDownloadsScheduledChannelsAndDirectPreviewConstructorsKeepDefaults() throws {
         let engine = try PlozzigenVideoEngine(readAheadPreference: { .maximumAvailable })

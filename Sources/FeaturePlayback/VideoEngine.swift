@@ -15,6 +15,34 @@ public enum VideoEngineStatus: Equatable, Sendable {
     case failed(AppError)
 }
 
+/// Snapshot of the current on-demand source cache.
+public struct EngineDiskReadAhead: Equatable, Sendable {
+    public let residentBytes: Int64
+    public let effectiveBudgetBytes: Int64
+    public let aheadBytes: Int64
+    public let activeRequests: Int
+    /// Playback seconds for cached spans whose time mapping the engine can establish.
+    public let timeRanges: [ClosedRange<Double>]
+
+    public init(
+        residentBytes: Int64, effectiveBudgetBytes: Int64, aheadBytes: Int64, activeRequests: Int,
+        timeRanges: [ClosedRange<Double>] = []
+    ) {
+        self.residentBytes = residentBytes
+        self.effectiveBudgetBytes = effectiveBudgetBytes
+        self.aheadBytes = aheadBytes
+        self.activeRequests = activeRequests
+        self.timeRanges = timeRanges
+    }
+
+    public var diagnosticCache: EngineSessionCache {
+        EngineSessionCache(
+            residentBytes: residentBytes, effectiveBudgetBytes: effectiveBudgetBytes,
+            sourceAheadBytes: aheadBytes, sourceActiveRequests: activeRequests
+        )
+    }
+}
+
 /// Hint about how *precise* a seek needs to be. Engines use this to choose
 /// between snappy keyframe seeks (great for rapid skip-coalescing where only
 /// the *final* destination matters) and exact frame seeks (the committed
@@ -317,6 +345,11 @@ public protocol VideoEngine: AnyObject {
     /// rather than being forced to implement it.
     var bufferedPosition: TimeInterval { get }
 
+    /// Temporary source bytes and their known time spans for a session using disk read-ahead.
+    var diskReadAhead: EngineDiskReadAhead? { get }
+    /// Whether this route uses source disk read-ahead even before its first snapshot.
+    var usesSourceDiskReadAhead: Bool { get }
+
     /// Live decode/render telemetry (dropped frames, observed FPS, bitrate) for
     /// the diagnostics overlay. Engines backed by `AVPlayer` return `nil` (the
     /// sampler reads the access log instead); non-native engines (Plozzigen)
@@ -494,6 +527,8 @@ public extension VideoEngine {
 
     /// Default: engines that don't track buffering report no buffer fill.
     var bufferedPosition: TimeInterval { 0 }
+    var diskReadAhead: EngineDiskReadAhead? { nil }
+    var usesSourceDiskReadAhead: Bool { false }
 
     /// Default to independently probed dimensions when an engine exposes them.
     var videoAspectRatio: Double? {

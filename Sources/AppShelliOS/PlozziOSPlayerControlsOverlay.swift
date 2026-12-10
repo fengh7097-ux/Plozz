@@ -976,8 +976,11 @@ struct PlozziOSPlayerTimeline: View {
     let onScrubChanged: (TimeInterval) -> Void
     let onScrubEditingChanged: (Bool) -> Void
     let onInteraction: () -> Void
+    @Environment(\.locale) private var locale
 
     var body: some View {
+        let diskReadAhead = model.diskReadAhead
+        let diskTimeRanges = diskReadAhead?.timeRanges ?? (model.usesSourceDiskReadAhead ? [] : nil)
         PlayerClockTimeline(model: model, enabled: model.timelineClock.isEnabled) { clock in
             let visibleClock = isScrubbing ? nil : clock
             let durationTime = playbackTime(model.duration)
@@ -991,11 +994,18 @@ struct PlozziOSPlayerTimeline: View {
                 )
                 PlayerTouchScrubBar(
                     currentSeconds: displayedSeconds, duration: model.duration,
-                    bufferedFraction: model.bufferedFraction, segments: model.skipSegments.segments,
+                    bufferedFraction: model.bufferedFraction,
+                    bufferedTimeRanges: diskTimeRanges,
+                    segments: model.skipSegments.segments,
                     onScrub: onScrubChanged, onScrubbingChanged: onScrubEditingChanged
                 )
                 .accessibilityLabel("Playback position")
                 .accessibilityIdentifier("player-timeline-scrubber")
+                .overlay(alignment: .topTrailing) {
+                    if !isScrubbing, let diskReadAhead {
+                        diskUsage(diskReadAhead)
+                    }
+                }
                 timeButton(
                     visibleClock.map { $0.end.map { Text($0) } ?? Text(verbatim: "--:--") }
                         ?? Text(verbatim: "-\(playbackTime(max(model.duration - displayedSeconds, 0)))"),
@@ -1006,6 +1016,27 @@ struct PlozziOSPlayerTimeline: View {
                 )
             }
         }
+    }
+
+    private func diskUsage(_ snapshot: EngineDiskReadAhead) -> some View {
+        let format = ByteCountFormatStyle(style: .decimal, spellsOutZero: false).locale(locale)
+        let resident = snapshot.residentBytes.formatted(format)
+        let budget = snapshot.effectiveBudgetBytes.formatted(format)
+        let usage = Text("\(resident) / \(budget)")
+        return HStack(spacing: 4) {
+            Image(systemName: "internaldrive")
+            usage.monospacedDigit()
+        }
+        .font(.caption2)
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        .foregroundStyle(.white.opacity(0.85))
+        .lineLimit(1)
+        .minimumScaleFactor(0.7)
+        .allowsHitTesting(false)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(DiskReadAheadLimit.settingsTitle))
+        .accessibilityValue(usage)
+        .accessibilityIdentifier("player-timeline-disk-read-ahead")
     }
 
     private func timeButton(

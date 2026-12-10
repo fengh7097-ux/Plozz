@@ -755,7 +755,17 @@ final class PlayerInputViewController: UIViewController, UIGestureRecognizerDele
     }
 
     private func refreshFromEngine() {
-        #if !os(iOS)
+        #if os(iOS)
+        if view.window?.windowScene?.activationState == .foregroundActive {
+            // Source data can arrive while playback is paused or the playhead is pinned.
+            let diskReadAhead = engine.diskReadAhead
+            if model.diskReadAhead != diskReadAhead { model.diskReadAhead = diskReadAhead }
+            let usesSourceDiskReadAhead = diskReadAhead != nil || engine.usesSourceDiskReadAhead
+            if model.usesSourceDiskReadAhead != usesSourceDiskReadAhead {
+                model.usesSourceDiskReadAhead = usesSourceDiskReadAhead
+            }
+        }
+        #else
         // An advancing preview is active transport even though its video is paused.
         idleSleepGuard.keepAwake(engine.preventsDisplaySleep || model.skipGesture.scanLevel != 0)
         #endif

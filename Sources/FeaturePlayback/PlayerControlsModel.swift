@@ -446,6 +446,8 @@ public final class PlayerControlsModel {
     public var duration: TimeInterval = 0
     public var currentSeconds: TimeInterval = 0
     public var bufferedSeconds: TimeInterval = 0
+    public var diskReadAhead: EngineDiskReadAhead?
+    public var usesSourceDiskReadAhead = false
     public var isPaused: Bool = false
     /// The user's *intent* to be paused — mirrors the view model's truthful
     /// play/pause funnel (`intendsPause == !intendsPlayback`), not the engine's

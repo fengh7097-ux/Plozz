@@ -87,6 +87,43 @@ final class PlayerTimelineClockPresentationTests: XCTestCase {
         }
     }
 
+    func testPausedDiskTimelineOnlyFillsMappedSpans() throws {
+        let model = PlayerControlsModel()
+        model.duration = 1_200
+        model.currentSeconds = 120
+        model.isPaused = true
+        model.bufferedSeconds = 960
+        model.usesSourceDiskReadAhead = true
+        let pending = try render(model, width: 398, scrubbing: false, locale: "en_US", displayedSeconds: 120)
+        model.diskReadAhead = .init(
+            residentBytes: 300_000_000, effectiveBudgetBytes: 500_000_000, aheadBytes: 200_000_000, activeRequests: 1
+        )
+        let unmapped = try render(model, width: 398, scrubbing: false, locale: "en_US", displayedSeconds: 120)
+        let track = try trackRange(unmapped)
+        let unmappedPixels = try pixels(of: unmapped)
+        func red(_ pixels: [UInt8], at fraction: Double) -> UInt8 {
+            let x = track.lowerBound + Int(Double(track.count) * fraction)
+            return pixels[(22 * unmapped.width + x) * 4]
+        }
+        XCTAssertEqual(red(try pixels(of: pending), at: 0.3), red(unmappedPixels, at: 0.3))
+        XCTAssertEqual(red(unmappedPixels, at: 0.3), red(unmappedPixels, at: 0.9),
+                       "A source byte count cannot fill the timeline from the legacy buffer position.")
+
+        model.diskReadAhead = .init(
+            residentBytes: 450_000_000, effectiveBudgetBytes: 500_000_000, aheadBytes: 350_000_000, activeRequests: 0,
+            timeRanges: [240...480, 720...900]
+        )
+        let mapped = try render(model, width: 398, scrubbing: false, locale: "en_US", displayedSeconds: 120)
+        XCTAssertEqual(try trackRange(mapped), track)
+        let mappedPixels = try pixels(of: mapped)
+        for fraction in [0.3, 0.7] {
+            XCTAssertGreaterThan(red(mappedPixels, at: fraction), red(unmappedPixels, at: fraction))
+        }
+        for fraction in [0.15, 0.5, 0.85] {
+            XCTAssertEqual(red(mappedPixels, at: fraction), red(unmappedPixels, at: fraction))
+        }
+    }
+
     private func render(
         _ model: PlayerControlsModel, width: Int, scrubbing: Bool, locale: String,
         displayedSeconds: TimeInterval? = nil
@@ -109,16 +146,7 @@ final class PlayerTimelineClockPresentationTests: XCTestCase {
     }
 
     private func trackRange(_ image: CGImage) throws -> Range<Int> {
-        var pixels = [UInt8](repeating: 0, count: image.width * image.height * 4)
-        try pixels.withUnsafeMutableBytes { buffer in
-            let context = try XCTUnwrap(CGContext(
-                data: buffer.baseAddress, width: image.width, height: image.height,
-                bitsPerComponent: 8, bytesPerRow: image.width * 4,
-                space: CGColorSpaceCreateDeviceRGB(),
-                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
-            ))
-            context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
-        }
+        let pixels = try pixels(of: image)
         func background(_ x: Int) -> Bool {
             let offset = (22 * image.width + x) * 4
             return pixels[offset] == 0 && pixels[offset + 1] == 255 && pixels[offset + 2] == 255
@@ -130,6 +158,20 @@ final class PlayerTimelineClockPresentationTests: XCTestCase {
         while lower > 0, !background(lower - 1) { lower -= 1 }
         while upper < image.width, !background(upper) { upper += 1 }
         return lower..<upper
+    }
+
+    private func pixels(of image: CGImage) throws -> [UInt8] {
+        var pixels = [UInt8](repeating: 0, count: image.width * image.height * 4)
+        try pixels.withUnsafeMutableBytes { buffer in
+            let context = try XCTUnwrap(CGContext(
+                data: buffer.baseAddress, width: image.width, height: image.height,
+                bitsPerComponent: 8, bytesPerRow: image.width * 4,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+            ))
+            context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        }
+        return pixels
     }
 }
 #endif

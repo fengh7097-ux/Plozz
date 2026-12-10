@@ -44,21 +44,26 @@ private struct PlaybackReadAheadHelp: View {
 }
 
 #if os(iOS)
-public struct GuangyaDiskCacheControl: View {
-    @AppStorage(GuangyaDiskCacheLimit.storageKey)
-    private var selection = GuangyaDiskCacheLimit.default
+public struct DiskReadAheadControl: View {
+    @AppStorage private var selection: DiskReadAheadLimit
 
-    public init() {}
+    public init(defaults: UserDefaults = .standard) {
+        _selection = AppStorage(
+            wrappedValue: DiskReadAheadLimit.default,
+            DiskReadAheadLimit.storageKey,
+            store: defaults
+        )
+    }
 
     public var body: some View {
         Picker(selection: $selection) {
-            ForEach(GuangyaDiskCacheLimit.allCases, id: \.self) { limit in
+            ForEach(DiskReadAheadLimit.allCases, id: \.self) { limit in
                 Text(verbatim: limit.title).tag(limit)
             }
         } label: {
-            Text(verbatim: "光鸭磁盘预读")
+            Text(DiskReadAheadLimit.settingsTitle)
         }
-        .accessibilityIdentifier("guangya-disk-cache")
+        .accessibilityIdentifier("disk-read-ahead")
     }
 }
 #endif

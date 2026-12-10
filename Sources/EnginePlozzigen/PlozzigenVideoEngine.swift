@@ -188,6 +188,21 @@ public final class PlozzigenVideoEngine: VideoEngine, LiveChannelEngine {
         return bypassAudio.tracks.isEmpty ? engine.activeAudioTrackIndex : bypassAudio.selectedID
     }
     public var bufferedPosition: TimeInterval { engine.clock.bufferedPosition }
+    #if os(iOS)
+    public var diskReadAhead: EngineDiskReadAhead? {
+        guard usesSourceDiskReadAhead, status == .ready,
+              let status = engine.sourceDiskReadAheadStatus else { return nil }
+        return EngineDiskReadAhead(
+            residentBytes: status.residentBytes, effectiveBudgetBytes: status.effectiveBudgetBytes,
+            aheadBytes: status.aheadBytes, activeRequests: status.activeRequests,
+            timeRanges: sourceDiskTimeline?.timeRanges(coveredBy: status.cachedByteRanges) ?? []
+        )
+    }
+
+    public private(set) var usesSourceDiskReadAhead = false
+    private var sourceDiskTimeline: SourceDiskReadAheadTimeline?
+    private var sourceDiskTimelineTask: Task<Void, Never>?
+    #endif
     public private(set) var liveStartupBuffer: LivePlaybackBuffer = .default
 
     public var liveSnapshot: LiveChannelEngineSnapshot {
@@ -229,13 +244,21 @@ public final class PlozzigenVideoEngine: VideoEngine, LiveChannelEngine {
         let t = engine.liveTelemetry
         let buffered = engine.clock.bufferedPosition
         let position = engine.currentTime
-        let bufferAhead: TimeInterval? = engine.isSessionReady && buffered.isFinite && position.isFinite
+        var bufferAhead: TimeInterval? = engine.isSessionReady && buffered.isFinite && position.isFinite
             ? max(0, buffered - position) : nil
-        let audioPipeline = engine.activeAudioDecoder
-        let cache = engine.isSessionReady
-            ? sourceDiskCache
-                ?? engine.softwareReadAheadStatus.map(Self.packetCacheTelemetry)
+        var cache = engine.isSessionReady
+            ? engine.softwareReadAheadStatus.map(Self.packetCacheTelemetry)
                 ?? Self.sessionCacheTelemetry(engine.diagnostics.sessionCacheStatus) : nil
+        #if os(iOS)
+        if usesSourceDiskReadAhead {
+            let disk = diskReadAhead
+            cache = disk?.diagnosticCache
+            bufferAhead = disk?.timeRanges.first { $0.contains(position) }.map {
+                max(0, $0.upperBound - position)
+            }
+        }
+        #endif
+        let audioPipeline = engine.activeAudioDecoder
         guard t != nil || bufferAhead != nil || audioPipeline != nil || cache != nil else { return nil }
         return EngineLiveTelemetry(
             droppedFrameCount: t?.droppedFrameCount,
@@ -248,19 +271,6 @@ public final class PlozzigenVideoEngine: VideoEngine, LiveChannelEngine {
                 ? Self.playbackStatistics(t, route: engine.videoRoute, decoder: engine.activeVideoDecoder) : nil,
             audioDelivery: engine.isSessionReady ? Self.playbackAudioDelivery(engine.audioDelivery) : nil
         )
-    }
-
-    private var sourceDiskCache: EngineSessionCache? {
-        #if os(iOS)
-        engine.sourceDiskReadAheadStatus.map {
-            EngineSessionCache(
-                residentBytes: $0.residentBytes, effectiveBudgetBytes: $0.effectiveBudgetBytes,
-                sourceAheadBytes: $0.aheadBytes
-            )
-        }
-        #else
-        nil
-        #endif
     }
 
     nonisolated static func playbackStatistics(
@@ -473,6 +483,9 @@ public final class PlozzigenVideoEngine: VideoEngine, LiveChannelEngine {
     }
 
     deinit {
+        #if os(iOS)
+        sourceDiskTimelineTask?.cancel()
+        #endif
         progressTimer?.cancel()
         liveSourceResetCancellable?.cancel()
         outputPolicyReload?.cancel()
@@ -924,13 +937,10 @@ public final class PlozzigenVideoEngine: VideoEngine, LiveChannelEngine {
                         )
                     }
                     let resource = try await authenticatedHTTPResolver.resolveForPlayback(locator)
+                    guard outputLoadGeneration == outputGeneration, !Task.isCancelled,
+                          probePublicationGate.accepts(probeGeneration) else { return }
                     resolvedURL = resource.url
                     options.httpHeaders.merge(resource.headers) { _, source in source }
-                    #if os(iOS)
-                    if locator.provider == .guangya, locator.deliveryMode == .directFile {
-                        options.sourceDiskReadAheadBytes = GuangyaDiskCacheLimit.load().byteCount
-                    }
-                    #endif
                 } else {
                     resolvedURL = request.streamURL
                         ?? source?.publicURL
@@ -938,6 +948,16 @@ public final class PlozzigenVideoEngine: VideoEngine, LiveChannelEngine {
                 guard let url = resolvedURL else {
                     throw MediaTransportError.invalidInput(reason: "missing playback source")
                 }
+                #if os(iOS)
+                if archiveHeaders == nil, request.permitsSourceDiskReadAhead(at: url) {
+                    usesSourceDiskReadAhead = true
+                    options.sourceDiskReadAheadBytes = DiskReadAheadLimit.load().byteCount
+                    // Loopback AVPlayer still needs a working set of its remuxed segments.
+                    // Independent forward filling is done on the original source bytes.
+                    options.forwardBufferSegments = 4
+                    options.sessionCacheByteBudget = 0
+                }
+                #endif
                 // Ordinary VOD load preserves Aether's finite HEVC-in-TS HLS
                 // classification; forcing nativeRemoteHLS skips that path.
                 options.declaredDurationSeconds = Self.declaredDuration(
@@ -1231,6 +1251,10 @@ public final class PlozzigenVideoEngine: VideoEngine, LiveChannelEngine {
         resetVolumeBoost()
         allowsVideoUpscalingOverride = false
         outputLoadGeneration = UUID()
+        #if os(iOS)
+        usesSourceDiskReadAhead = false
+        resetSourceDiskTimeline()
+        #endif
         let generation = outputLoadGeneration
         outputLoadInProgress = true
         loadedDisplaySuppression = nil
@@ -1317,6 +1341,9 @@ public final class PlozzigenVideoEngine: VideoEngine, LiveChannelEngine {
     func onDemandLoadOptions(
         for request: PlaybackRequest, outputPolicy: LiveChannelOutputPolicy = .init()
     ) -> LoadOptions {
+        #if os(iOS)
+        let readAhead: PlaybackReadAhead = .default
+        #else
         let source = request.playbackSource
         let isLocalFile: Bool
         if request.playbackSource?.requiresNetworkFileResolver == true {
@@ -1326,7 +1353,9 @@ public final class PlozzigenVideoEngine: VideoEngine, LiveChannelEngine {
         } else {
             isLocalFile = (request.streamURL ?? source?.publicURL)?.isFileURL == true
         }
-        let options = Self.onDemandLoadOptions(
+        let readAhead = isLocalFile || request.suppressOrdinaryWatchReporting ? .default : readAheadPreference()
+        #endif
+        var options = Self.onDemandLoadOptions(
             losslessAudioEnabled: losslessAudioPreference(),
             dolbyVisionFELConversion: request.dolbyVisionFELConversion
                 && Self.supportsFELConversion(for: request),
@@ -1335,9 +1364,12 @@ public final class PlozzigenVideoEngine: VideoEngine, LiveChannelEngine {
                     videoUpscalingPreference(), for: request.item
                 ),
             outputPolicy: outputPolicy,
-            readAhead: isLocalFile || request.suppressOrdinaryWatchReporting
-                ? .default : readAheadPreference()
+            readAhead: readAhead
         )
+        #if os(iOS)
+        // Custom SMB/WebDAV/disc readers do not have an HTTP source-byte window.
+        options.softwareVODPacketReadAheadEnabled = request.playbackSource?.requiresNetworkFileResolver == true
+        #endif
         return options
     }
 
@@ -1839,6 +1871,10 @@ public final class PlozzigenVideoEngine: VideoEngine, LiveChannelEngine {
         nativeSubtitleItem = nil
         nativeSubtitleSelectionID = nil
         outputLoadGeneration = UUID()
+        #if os(iOS)
+        usesSourceDiskReadAhead = false
+        resetSourceDiskTimeline()
+        #endif
         outputPolicyReload?.cancel()
         outputPolicyReload = nil
         outputLoadInProgress = false
@@ -2649,13 +2685,39 @@ public final class PlozzigenVideoEngine: VideoEngine, LiveChannelEngine {
             audioDelivery: engine.audioDelivery.rawValue,
             subtitleID: engine.activeSubtitleTrackIndex
         )
-        if let disk = sourceDiskCache, let ahead = disk.sourceAheadBytes {
-            HandoffDiagnostics.emit(line + " diskAheadBytes=\(ahead) diskResidentBytes=\(disk.residentBytes)"
-                + " diskBudgetBytes=\(disk.effectiveBudgetBytes)")
-        } else {
-            HandoffDiagnostics.emit(line)
+        #if os(iOS)
+        if let disk = diskReadAhead {
+            HandoffDiagnostics.emit(line + " diskAheadBytes=\(disk.aheadBytes) diskResidentBytes=\(disk.residentBytes)"
+                + " diskBudgetBytes=\(disk.effectiveBudgetBytes) diskActiveRequests=\(disk.activeRequests)")
+            return
+        }
+        #endif
+        HandoffDiagnostics.emit(line)
+    }
+
+    #if os(iOS)
+    private func resetSourceDiskTimeline() {
+        sourceDiskTimelineTask?.cancel()
+        sourceDiskTimelineTask = nil
+        sourceDiskTimeline = nil
+    }
+
+    private func refreshSourceDiskTimeline() {
+        guard engine.sourceDiskReadAheadStatus != nil else {
+            resetSourceDiskTimeline()
+            return
+        }
+        guard sourceDiskTimelineTask == nil else { return }
+        let generation = outputLoadGeneration
+        let engine = engine
+        sourceDiskTimelineTask = Task { [weak self] in
+            let timeline = await engine.sourceDiskReadAheadTimeline()
+            guard let self, !Task.isCancelled, self.outputLoadGeneration == generation else { return }
+            self.sourceDiskTimeline = timeline
+            self.sourceDiskTimelineTask = nil
         }
     }
+    #endif
 
     nonisolated static func pipelineDiagnosticLine(
         telemetry: LiveTelemetry, instance: String, phase: String, route: String, position: Double,
@@ -2718,6 +2780,9 @@ public final class PlozzigenVideoEngine: VideoEngine, LiveChannelEngine {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] telemetry in
                 guard let self, let telemetry, self.engine.liveTelemetry == telemetry else { return }
+                #if os(iOS)
+                self.refreshSourceDiskTimeline()
+                #endif
                 self.recordPipelineDiagnostic(telemetry)
             }
             .store(in: &cancellables)

@@ -282,6 +282,8 @@ public struct PlayerTouchScrubBar: View {
     private let currentSeconds: TimeInterval
     private let duration: TimeInterval
     private let bufferedFraction: Double
+    // A source disk cache with no mapped times supplies an empty array. Nil uses the legacy fill.
+    private let bufferedTimeRanges: [ClosedRange<TimeInterval>]?
     private let segments: [MediaSegment]
     private let onScrub: (TimeInterval) -> Void
     private let onScrubbingChanged: (Bool) -> Void
@@ -300,6 +302,7 @@ public struct PlayerTouchScrubBar: View {
         currentSeconds: TimeInterval,
         duration: TimeInterval,
         bufferedFraction: Double,
+        bufferedTimeRanges: [ClosedRange<TimeInterval>]? = nil,
         segments: [MediaSegment] = [],
         onScrub: @escaping (TimeInterval) -> Void,
         onScrubbingChanged: @escaping (Bool) -> Void,
@@ -308,6 +311,7 @@ public struct PlayerTouchScrubBar: View {
         self.currentSeconds = currentSeconds
         self.duration = duration
         self.bufferedFraction = bufferedFraction
+        self.bufferedTimeRanges = bufferedTimeRanges
         self.segments = segments
         self.onScrub = onScrub
         self.onScrubbingChanged = onScrubbingChanged
@@ -321,6 +325,7 @@ public struct PlayerTouchScrubBar: View {
 
             PlayerTouchScrubTrack(
                 width: width, progressFraction: fraction, bufferedFraction: bufferedFraction,
+                bufferedTimeRanges: bufferedTimeRanges,
                 segments: segments, duration: duration, isTouching: isTouching
             )
             .frame(maxHeight: .infinity, alignment: .center)
@@ -366,6 +371,7 @@ struct PlayerTouchScrubTrack: View {
     let width: CGFloat
     let progressFraction: Double
     let bufferedFraction: Double
+    var bufferedTimeRanges: [ClosedRange<TimeInterval>]? = nil
     let segments: [MediaSegment]
     let duration: TimeInterval
     let isTouching: Bool
@@ -376,8 +382,14 @@ struct PlayerTouchScrubTrack: View {
         let height = isTouching ? Self.touchedHeight : Self.restingHeight
         ZStack(alignment: .leading) {
             PlayerScrubTrackSurface(height: height)
-            Capsule().fill(Color.white.opacity(0.14))
-                .frame(width: width * CGFloat(min(max(bufferedFraction, 0), 1)), height: height)
+            if let bufferedTimeRanges {
+                bufferedPath(for: bufferedTimeRanges, height: height)
+                    .fill(Color.white.opacity(0.28))
+                    .flipsForRightToLeftLayoutDirection(true)
+            } else {
+                Capsule().fill(Color.white.opacity(0.14))
+                    .frame(width: width * CGFloat(min(max(bufferedFraction, 0), 1)), height: height)
+            }
             PlayerTouchProgressFill(isActive: isTouching)
                 .frame(width: width * CGFloat(progressFraction), height: height)
         }
@@ -390,6 +402,21 @@ struct PlayerTouchScrubTrack: View {
             .equatable()
         }
         .frame(width: width, height: height)
+    }
+
+    private func bufferedPath(for ranges: [ClosedRange<TimeInterval>], height: CGFloat) -> Path {
+        guard duration.isFinite, duration > 0 else { return Path() }
+        return Path { path in
+            for range in ranges where range.lowerBound.isFinite && range.upperBound.isFinite {
+                let start = max(0, range.lowerBound)
+                let end = min(duration, range.upperBound)
+                guard end > start else { continue }
+                path.addRect(CGRect(
+                    x: width * CGFloat(start / duration), y: 0,
+                    width: width * CGFloat((end - start) / duration), height: height
+                ))
+            }
+        }
     }
 }
 

@@ -2643,7 +2643,7 @@ final class SettingsInteractionTests: XCTestCase {
         XCTAssertFalse(button("Cellular").exists)
         XCTAssertFalse(app.buttons["streaming-advanced"].exists)
         capture("playback-quality-unavailable")
-        let buffer = app.buttons["playback-read-ahead"]
+        let buffer = app.buttons["disk-read-ahead"]
         reveal(buffer, towardTop: true, fullyVisible: true)
         XCTAssertTrue(buffer.isEnabled)
     }
@@ -2724,47 +2724,43 @@ final class SettingsInteractionTests: XCTestCase {
         capture("playback-large-text")
     }
 
-    func testReadAheadPresetsPersistForShareOnlyPlayback() {
-        launchPlayback("--share-only-playback", "--reset-read-ahead")
-        let picker = app.buttons["playback-read-ahead"]
+    func testDiskReadAheadPresetsPersistForShareOnlyPlayback() {
+        launchPlayback("--share-only-playback", "--reset-disk-read-ahead")
+        let picker = app.buttons["disk-read-ahead"]
         reveal(picker, fullyVisible: true)
-        let video = app.cells.containing(.button, identifier: "playback-read-ahead").firstMatch
-        for id in ["video-upscaling", "live-playback-buffer"] {
-            XCTAssertTrue(video.buttons[id].exists, "\(id) belongs in the same Video section as the video buffer.")
-        }
+        let video = app.cells.containing(.button, identifier: "disk-read-ahead").firstMatch
+        XCTAssertTrue(video.buttons["live-playback-buffer"].exists)
+        XCTAssertFalse(app.buttons["playback-read-ahead"].exists)
         XCTAssertFalse(video.buttons["default-video-zoom"].exists, "Zoom is a Player preference.")
-        XCTAssertTrue(picker.staticTexts["Automatic"].exists)
-        for choice in ["1 minute", "5 minutes", "10 minutes", "Maximum available", "Automatic", "10 minutes"] {
+        XCTAssertTrue(picker.staticTexts["500 MB"].exists)
+        for choice in ["300 MB", "500 MB", "1 GB", "2 GB", "3 GB", "4 GB", "5 GB"] {
             picker.tap()
             XCTAssertTrue(app.buttons[choice].waitForExistence(timeout: 3))
             app.buttons[choice].tap()
             XCTAssertTrue(picker.staticTexts[choice].exists)
         }
-        capture("read-ahead-share-only")
+        capture("disk-read-ahead-share-only")
         app.terminate()
         launchPlayback("--share-only-playback")
         reveal(picker, fullyVisible: true)
-        XCTAssertTrue(picker.staticTexts["10 minutes"].exists)
+        XCTAssertTrue(picker.staticTexts["5 GB"].exists)
         picker.tap()
-        app.buttons["Automatic"].tap()
+        app.buttons["500 MB"].tap()
     }
 
-    func testReadAheadMaximumRemainsEditableAtAccessibilitySize() {
-        launchPlayback("--large-text", "--reset-read-ahead")
-        let picker = app.buttons["playback-read-ahead"]
+    func testDiskReadAheadMaximumRemainsEditableAtAccessibilitySize() {
+        launchPlayback("--large-text", "--reset-disk-read-ahead")
+        let picker = app.buttons["disk-read-ahead"]
         reveal(picker, fullyVisible: true)
-        XCTAssertTrue(picker.label.contains("Video buffer"))
+        XCTAssertTrue(picker.label.contains("磁盘读取"))
         picker.tap()
-        XCTAssertTrue(app.buttons["Maximum available"].waitForExistence(timeout: 3))
-        app.buttons["Maximum available"].tap()
-        XCTAssertTrue(picker.staticTexts["Maximum available"].exists)
-        let explanation = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Larger buffers")).firstMatch
-        reveal(explanation, fullyVisible: true)
-        XCTAssertTrue(explanation.isHittable)
-        capture("read-ahead-maximum-large-text")
+        XCTAssertTrue(app.buttons["5 GB"].waitForExistence(timeout: 3))
+        app.buttons["5 GB"].tap()
+        XCTAssertTrue(picker.staticTexts["5 GB"].exists)
+        capture("disk-read-ahead-maximum-large-text")
         reveal(picker, fullyVisible: true)
         picker.tap()
-        app.buttons["Automatic"].tap()
+        app.buttons["500 MB"].tap()
     }
 
     private func launchPlayback(_ arguments: String...) {

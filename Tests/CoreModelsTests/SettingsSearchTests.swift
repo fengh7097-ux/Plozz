@@ -33,7 +33,6 @@ final class SettingsSearchTests: XCTestCase {
         let queries = [
             "make subtitles bigger": "subtitle-size",
             "captions hard to read": "subtitle-size",
-            "streaming cache": "read-ahead",
             "landscape lock": "player-orientation",
             "background playback": "background-audio",
             "forward skip": "skip-forward",
@@ -55,6 +54,21 @@ final class SettingsSearchTests: XCTestCase {
             Set(index.results(for: "continuous playback").map(\.id)),
             ["autoplay-next-episode", "autoplay-next-playlist"]
         )
+    }
+
+    func testPlaybackCacheSearchFollowsPlatformSettings() {
+        for platform: SettingsSearchEntry.Platform in [.phone, .tablet] {
+            let entries = SettingsSearchCatalog.entries(on: platform)
+            let mobile = SettingsSearchIndex(entries: entries, locale: Locale(identifier: "zh-Hans"))
+            XCTAssertEqual(mobile.results(for: "磁盘读取").first?.anchorID, "disk-read-ahead")
+            XCTAssertEqual(mobile.results(for: "视频缓冲").first?.anchorID, "disk-read-ahead")
+            XCTAssertFalse(entries.contains { $0.id == "read-ahead" })
+        }
+
+        let entries = SettingsSearchCatalog.entries(on: .television)
+        let television = SettingsSearchIndex(entries: entries, locale: Locale(identifier: "en_US"))
+        XCTAssertEqual(television.results(for: "streaming cache").first?.anchorID, "read-ahead")
+        XCTAssertFalse(entries.contains { $0.id == "disk-read-ahead" })
     }
 
     func testExactTitlesOutrankRelatedTermsAndResultsAreStable() {

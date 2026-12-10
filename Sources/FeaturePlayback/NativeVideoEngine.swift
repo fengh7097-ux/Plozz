@@ -71,6 +71,12 @@ public final class NativeVideoEngine: VideoEngine {
         return end
     }
 
+    public var diskReadAhead: EngineDiskReadAhead? { progressiveHTTPAsset?.diskReadAhead }
+    public var usesSourceDiskReadAhead: Bool { diskReadAhead != nil }
+    public var liveTelemetry: EngineLiveTelemetry? {
+        diskReadAhead.map { EngineLiveTelemetry(sessionCache: $0.diagnosticCache) }
+    }
+
     public var audioTracks: [MediaTrack] { audioSelection?.choices.map(\.track) ?? request?.audioTracks ?? [] }
     public private(set) var currentAudioTrackID: Int?
     public private(set) var probedSourceFacts: EngineProbedSourceFacts?
@@ -110,6 +116,9 @@ public final class NativeVideoEngine: VideoEngine {
     @ObservationIgnored private let authenticatedHTTPResolver:
         (any AuthenticatedHTTPResourceResolving)?
     @ObservationIgnored private let streamingPlaylistClient: (any HTTPClient)?
+    @ObservationIgnored private let makeProgressiveHTTPAsset: NativeProgressivePlaybackAssetLoader?
+    @ObservationIgnored private var progressiveHTTPAssetTask: Task<NativeProgressivePlaybackAsset?, Never>?
+    @ObservationIgnored private var progressiveHTTPAsset: NativeProgressivePlaybackAsset?
     @ObservationIgnored private let startsMuted: Bool
     @ObservationIgnored private var timeObserver: (owner: AVPlayer, token: Any)?
     /// Fences reentrant async loads. A newer load or stop invalidates every older
@@ -172,13 +181,15 @@ public final class NativeVideoEngine: VideoEngine {
         authenticatedHTTPResolver: (any AuthenticatedHTTPResourceResolving)? = nil,
         streamingPlaylistClient: (any HTTPClient)? = nil,
         startsMuted: Bool = false,
-        activePictureAnalyzer: (any NativeVideoActivePictureAnalyzing)? = nil
+        activePictureAnalyzer: (any NativeVideoActivePictureAnalyzing)? = nil,
+        makeProgressiveHTTPAsset: NativeProgressivePlaybackAssetLoader? = nil
     ) {
         self.style = style
         self.authenticatedHTTPResolver = authenticatedHTTPResolver
         self.streamingPlaylistClient = streamingPlaylistClient
         self.startsMuted = startsMuted
         self.activePictureAnalyzer = activePictureAnalyzer
+        self.makeProgressiveHTTPAsset = makeProgressiveHTTPAsset
         PlaybackInstrumentation.increment(.nativeEngine)
     }
 
@@ -264,9 +275,18 @@ public final class NativeVideoEngine: VideoEngine {
         observeAudioRouteChanges(AVAudioSession.sharedInstance())
         #endif
         let streamURL: URL?
+        var streamHeaders: [String: String] = [:]
+        var streamFormatHint: MediaFormatHint?
         if case .some(.authenticatedHTTP(let locator)) = request.playbackSource {
             do {
-                streamURL = try await authenticatedHTTPResolver?.resolve(locator)
+                if makeProgressiveHTTPAsset != nil, request.permitsSourceDiskReadAhead {
+                    let resolved = try await authenticatedHTTPResolver?.resolveForPlayback(locator)
+                    streamURL = resolved?.url
+                    streamHeaders = resolved?.headers ?? [:]
+                    streamFormatHint = locator.formatHint
+                } else {
+                    streamURL = try await authenticatedHTTPResolver?.resolve(locator)
+                }
             } catch {
                 guard generation == loadGeneration, !Task.isCancelled else { return }
                 let appError = (error as? AppError) ?? .unknown("")
@@ -320,6 +340,37 @@ public final class NativeVideoEngine: VideoEngine {
 
         let injectableSubtitles = await resolveInjectableSubtitles(for: request)
         guard generation == loadGeneration, !Task.isCancelled else { return }
+        let injectsSubtitles = !injectableSubtitles.isEmpty && (request.item.runtime ?? 0) > 0
+        if let makeProgressiveHTTPAsset, request.permitsSourceDiskReadAhead(at: streamURL),
+           !injectsSubtitles || !streamHeaders.isEmpty {
+            let source = ResolvedHTTPPlayback(url: streamURL, headers: streamHeaders)
+            let sourceExtension = request.sourceFileName.map { ($0 as NSString).pathExtension }
+            let hint = MediaFormatHint(
+                container: streamFormatHint?.container
+                    ?? sourceExtension.flatMap { $0.isEmpty ? nil : $0 }
+                    ?? request.sourceMetadata?.container,
+                mimeType: streamFormatHint?.mimeType
+            )
+            let task = Task { await makeProgressiveHTTPAsset(source, hint) }
+            progressiveHTTPAssetTask = task
+            let loadedAsset = await withTaskCancellationHandler {
+                await task.value
+            } onCancel: {
+                task.cancel()
+            }
+            guard generation == loadGeneration, !Task.isCancelled else {
+                loadedAsset?.close()
+                return
+            }
+            progressiveHTTPAssetTask = nil
+            progressiveHTTPAsset = loadedAsset
+        }
+        guard streamHeaders.isEmpty || progressiveHTTPAsset != nil else {
+            HandoffDiagnostics.emit("native ASSET route=progressive-http-reader-unavailable")
+            status = .failed(.invalidResponse)
+            onFailure?(.invalidResponse)
+            return
+        }
         let asset: AVURLAsset
         var item: AVPlayerItem
         if let initializationRepair {
@@ -349,6 +400,10 @@ public final class NativeVideoEngine: VideoEngine {
                 asset = makeAsset(for: request, streamURL: streamURL, injectableSubtitles: injectableSubtitles)
                 item = AVPlayerItem(asset: asset)
             }
+        } else if let progressiveHTTPAsset {
+            asset = progressiveHTTPAsset.asset
+            item = AVPlayerItem(asset: asset)
+            HandoffDiagnostics.emit("native ASSET route=progressive-http-reader")
         } else {
             PlaybackTrace.note("trailer/native load: no extAudio (progressive) url=\(Self.itagOf(streamURL))")
             asset = makeAsset(
@@ -1165,6 +1220,10 @@ public final class NativeVideoEngine: VideoEngine {
         probedSourceFacts = nil
         subtitleLoader = nil
         streamingInitializationLoader = nil
+        progressiveHTTPAssetTask?.cancel()
+        progressiveHTTPAssetTask = nil
+        progressiveHTTPAsset?.close()
+        progressiveHTTPAsset = nil
         nativeSubtitleOutput?.detach()
         nativeSubtitleOutput = nil
         if let endOfPlaybackObserver {

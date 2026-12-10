@@ -45,8 +45,8 @@ public struct PlaybackReadAheadStore {
     }
 }
 
-/// Device setting for the temporary source-byte cache of Guangya direct playback.
-public enum GuangyaDiskCacheLimit: Int, CaseIterable, Sendable {
+/// Device setting for temporary on-demand source bytes stored on disk.
+public enum DiskReadAheadLimit: Int, CaseIterable, Sendable {
     case mb300 = 300
     case mb500 = 500
     case gb1 = 1_000
@@ -55,8 +55,10 @@ public enum GuangyaDiskCacheLimit: Int, CaseIterable, Sendable {
     case gb4 = 4_000
     case gb5 = 5_000
 
+    // Keep the existing preference for users who picked a Guangya cache limit.
     public static let storageKey = "com.plozz.guangyaDiskCacheMB"
     public static let `default`: Self = .mb500
+    public static var settingsTitle: LocalizedStringResource { "磁盘读取" }
 
     public var byteCount: Int { rawValue * 1_000_000 }
 

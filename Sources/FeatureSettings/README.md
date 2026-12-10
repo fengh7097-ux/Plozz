@@ -1370,14 +1370,17 @@ watch history and planning-list behavior are documented in
   Narrow sidebars and larger text show fewer names; an oversized first name
   truncates beside a compact `+N` count rather than wrapping or hiding the count.
 - `PlaybackReadAheadControl` — Playback's device-local **Video buffer**
-  uses the shared checkable option list on TV and a native menu picker on mobile,
-  including share-only profiles. Automatic, 1 minute, 5 minutes, 10 minutes and
+  uses the shared checkable option list on TV, including share-only profiles.
+  Automatic, 1 minute, 5 minutes, 10 minutes and
   Maximum available share one ordered model and default. One short note explains
   the storage cost and excludes Apple's native player without naming internal
   engines or explaining when settings take effect. This is
   independent of profile preferences and metadata/artwork cache budgets.
+- `DiskReadAheadControl` — iOS Playback shows the device-local capacity for
+  temporary original-file read-ahead. The available limits are 300 MB, 500 MB
+  and 1–5 GB. A new on-demand session reads the selected limit when it opens.
 - `LivePlaybackBufferControl` — the neighboring **Live TV buffer** uses the same
-  native controls and remains independent of Video buffer. Automatic preserves
+  native controls and remains independent of the on-demand setting. Automatic preserves
   the engine defaults; 10, 20, 30 and 45 seconds trade live delay and potentially
   slower channel changes for buffering resilience. This device-local preference
   is excluded from profile transfer and does not change scheduled library channels.

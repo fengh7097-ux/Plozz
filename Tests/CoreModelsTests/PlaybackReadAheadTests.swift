@@ -21,6 +21,22 @@ final class PlaybackReadAheadTests: XCTestCase {
         }
     }
 
+    func testDiskLimitsUseExistingDevicePreferenceAndDecimalCapacity() throws {
+        try withDefaults { defaults in
+            XCTAssertEqual(DiskReadAheadLimit.load(defaults: defaults).byteCount, 500_000_000)
+            let expected = [300_000_000, 500_000_000, 1_000_000_000, 2_000_000_000,
+                            3_000_000_000, 4_000_000_000, 5_000_000_000]
+            XCTAssertEqual(DiskReadAheadLimit.allCases.map(\.byteCount), expected)
+            for bytes in expected {
+                defaults.set(bytes / 1_000_000, forKey: "com.plozz.guangyaDiskCacheMB")
+                XCTAssertEqual(DiskReadAheadLimit.load(defaults: defaults).byteCount, bytes)
+            }
+            defaults.set(400, forKey: "com.plozz.guangyaDiskCacheMB")
+            XCTAssertEqual(DiskReadAheadLimit.load(defaults: defaults).byteCount, 500_000_000)
+            XCTAssertEqual(defaults.integer(forKey: "com.plozz.guangyaDiskCacheMB"), 400)
+        }
+    }
+
     func testUnknownAndWrongTypeValuesFallBackWithoutRewritingStoredData() throws {
         try withDefaults { defaults in
             let store = PlaybackReadAheadStore(defaults: defaults)

@@ -593,6 +593,23 @@ public struct PlaybackRequest: Hashable, Sendable {
         }
     }
 
+    /// Only file-shaped on-demand requests can use independent original-byte read-ahead.
+    /// The transport still verifies seeking and representation identity before storing bytes.
+    public var permitsSourceDiskReadAhead: Bool {
+        guard !isManifestStream, !isTranscoding, externalAudioURL == nil,
+              playbackSource?.requiresNetworkFileResolver != true else { return false }
+        if case .authenticatedHTTP(let locator) = playbackSource {
+            return locator.deliveryMode == .directFile
+        }
+        return true
+    }
+
+    public func permitsSourceDiskReadAhead(at url: URL) -> Bool {
+        permitsSourceDiskReadAhead
+            && ["http", "https"].contains(url.scheme?.lowercased() ?? "")
+            && !["m3u", "m3u8", "mpd"].contains(url.pathExtension.lowercased())
+    }
+
     /// Basename from either POSIX or Windows server paths. Darwin's
     /// `NSString.lastPathComponent` only recognizes `/`, so using it directly can
     /// expose a full `D:\Media\Movie.mkv` path in diagnostics.

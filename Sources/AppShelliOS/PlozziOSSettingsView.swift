@@ -2635,16 +2635,14 @@ struct PlozziOSPlaybackSettingsView: View {
                     DolbyVisionFELConversionControl(isOn: $model.settings.dolbyVisionFELConversion)
                 }
             } second: {
-                PlaybackReadAheadControl()
-                    .settingsSearchAnchor("read-ahead")
-                GuangyaDiskCacheControl()
-                    .settingsSearchAnchor("guangya-disk-cache")
+                DiskReadAheadControl()
+                    .settingsSearchAnchor("disk-read-ahead")
                 LivePlaybackBufferControl()
                     .settingsSearchAnchor("live-buffer")
                 LocalLiveRewindControl(isOn: $model.settings.localLiveRewind)
                     .settingsSearchAnchor("local-live-rewind")
             }
-            .settingsSearchGroup(["video-upscaling", "read-ahead", "guangya-disk-cache", "live-buffer", "local-live-rewind"])
+            .settingsSearchGroup(["video-upscaling", "disk-read-ahead", "live-buffer", "local-live-rewind"])
         case .streaming:
             PlozziOSStreamingSettings(
                 settings: $model.settings.streaming, hasCompatibleServer: hasStreamingServer,

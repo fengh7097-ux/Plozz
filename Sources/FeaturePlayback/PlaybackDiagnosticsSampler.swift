@@ -357,6 +357,8 @@ public final class PlaybackDiagnosticsSampler {
                 diagnostics.audioPipelineDescription = t.audioPipelineDescription
                 diagnostics.sessionCache = t.sessionCache
                 diagnostics.engineStatistics = t.statistics
+            } else if t.sessionCache?.sourceAheadBytes != nil {
+                diagnostics.sessionCache = t.sessionCache
             }
             diagnostics.audioDelivery = t.audioDelivery
             // The engine retains session totals across internal AVPlayer item replacements.

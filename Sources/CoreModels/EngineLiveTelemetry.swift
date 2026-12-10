@@ -107,15 +107,17 @@ public struct EngineSessionCache: Equatable, Sendable {
     public let byteLimitReached: Bool
     /// Contiguous original file bytes available on disk starting at the source reader.
     public let sourceAheadBytes: Int64?
+    public let sourceActiveRequests: Int?
 
     public init(residentBytes: Int64, effectiveBudgetBytes: Int64,
                 storage: Storage = .disk, targetSeconds: Double? = nil, byteLimitReached: Bool = false,
-                sourceAheadBytes: Int64? = nil) {
+                sourceAheadBytes: Int64? = nil, sourceActiveRequests: Int? = nil) {
         self.residentBytes = residentBytes
         self.effectiveBudgetBytes = effectiveBudgetBytes
         self.storage = storage
         self.targetSeconds = targetSeconds
         self.byteLimitReached = byteLimitReached
         self.sourceAheadBytes = sourceAheadBytes
+        self.sourceActiveRequests = sourceActiveRequests
     }
 }

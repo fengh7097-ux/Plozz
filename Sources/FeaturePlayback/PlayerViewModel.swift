@@ -3290,6 +3290,8 @@ public final class PlayerViewModel {
         controls.duration = request.item.runtime ?? 0
         controls.currentSeconds = 0
         controls.bufferedSeconds = 0
+        controls.diskReadAhead = nil
+        controls.usesSourceDiskReadAhead = false
         controls.isScrubbing = false
         controls.previewImage = nil
         controls.isPaused = false

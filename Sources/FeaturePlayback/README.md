@@ -1136,8 +1136,17 @@ audio session, which may still be in use by another player.
 
 ## On-demand read-ahead
 
-Playback's device-local read-ahead setting controls Plozzigen's existing disk
-buffer, not the transport reader's byte window. The on-demand factory injects a
+On iOS, Disk Read Ahead sets the temporary capacity for original bytes from
+seekable HTTP files. The primary engine and the progressive AVPlayer reader
+use the same capacity. The range transfers run independently of demuxing and
+continue while the player is paused in the foreground. The controls show the
+disk's actual byte count and mark intervals when a container index connects
+committed byte ranges to playback time. A player or local remuxer still needs
+its normal delivery queues. Origins need consistent byte ranges and a strong
+representation validator for parallel disk read-ahead.
+
+On tvOS, Playback's device-local Video Buffer controls Plozzigen's segment or
+packet spool. The on-demand factory injects a
 preference reader, sampled once for each new load and shared by its probe retry.
 Automatic leaves `forwardBufferSegments` unset (about 40 seconds); 1, 5 and
 10 minutes request 15, 75 and 150 segments. Maximum available requests the

@@ -1,5 +1,6 @@
-import Foundation
+import CoreFoundation
 import CryptoKit
+import Foundation
 
 /// How the optional TMDb tier is reached. Maintainer builds include the app's
 /// configured read token; a proxy or the user's own key can override that path.
@@ -41,6 +42,16 @@ public enum TMDbAccess: Sendable, Equatable {
         return TMDbAccess.credentialID(forToken: token)
     }
 
+    /// Availability results also distinguish different built-in routes.
+    package var availabilityCacheIdentity: String {
+        switch self {
+        case .proxy(let url): return "proxy:\(Self.credentialID(forToken: url.absoluteString))"
+        case .directToken(let token): return "direct:\(Self.credentialID(forToken: token))"
+        case .userToken(let token): return "user:\(Self.credentialID(forToken: token))"
+        case .disabled: return "disabled"
+        }
+    }
+
     /// Truncated SHA-256 (first 16 hex chars) of a raw token — the opaque credential
     /// identity. The raw key is never stored, logged, or otherwise recoverable from it.
     static func credentialID(forToken token: String) -> String {
@@ -55,20 +66,29 @@ public enum TMDbAccess: Sendable, Equatable {
 /// build time. Every external provider remains optional and has fallbacks.
 public struct MetadataProviderConfig: Sendable {
     public var tmdb: TMDbAccess
+    private var prefersBundledTMDbToken = false
 
     public init(tmdb: TMDbAccess) {
         self.tmdb = tmdb
     }
 
-    /// Reads configuration from the app's Info.plist. A `TMDBProxyBaseURL` wins
-    /// when configured; otherwise the bundled `TMDBBearerToken` is honored; with
-    /// neither, the TMDb tier is disabled and the keyless providers carry the app.
+    /// Reads configuration from the app's Info.plist. `TMDBPreferBundledCredential`
+    /// can explicitly prioritize a configured bundled `TMDBBearerToken`. Normally
+    /// `TMDBProxyBaseURL` takes priority over the bundled token.
     public static func resolved(bundle: Bundle = .main) -> MetadataProviderConfig {
+        let token = sanitized(bundle.object(forInfoDictionaryKey: "TMDBBearerToken") as? String)
+        if let token,
+           let preference = bundle.object(forInfoDictionaryKey: "TMDBPreferBundledCredential") as? NSNumber,
+           CFGetTypeID(preference) == CFBooleanGetTypeID(), preference.boolValue {
+            var config = MetadataProviderConfig(tmdb: .directToken(token))
+            config.prefersBundledTMDbToken = true
+            return config
+        }
         if let proxy = sanitized(bundle.object(forInfoDictionaryKey: "TMDBProxyBaseURL") as? String),
            let url = URL(string: proxy), url.scheme != nil {
             return MetadataProviderConfig(tmdb: .proxy(baseURL: url))
         }
-        if let token = sanitized(bundle.object(forInfoDictionaryKey: "TMDBBearerToken") as? String) {
+        if let token {
             return MetadataProviderConfig(tmdb: .directToken(token))
         }
         return MetadataProviderConfig(tmdb: .disabled)
@@ -84,12 +104,13 @@ public struct MetadataProviderConfig: Sendable {
     }
 
     /// Returns a copy with the user's **bring-your-own-key** TMDb token layered on
-    /// top of the built-in resolution (Step 9). A present, non-empty key wins over
-    /// the maintainer proxy/token and the disabled default, so the TMDb tier runs
+    /// top of the built-in resolution (Step 9). Unless the bundle opts into its
+    /// direct token, a present, non-empty key wins, so the TMDb tier runs
     /// under the *user's* credential (its own attribution, rate limit, and cache /
     /// breaker namespace). An absent/blank key returns `self` unchanged, so the
     /// built-in path is byte-identical to pre-Step-9.
     public func withUserToken(_ token: String?) -> MetadataProviderConfig {
+        if prefersBundledTMDbToken, case .directToken = tmdb { return self }
         guard let trimmed = token?.trimmingCharacters(in: .whitespacesAndNewlines),
               !trimmed.isEmpty else { return self }
         var copy = self

@@ -13,14 +13,16 @@ struct PlozziOSPlaybackRequest: Identifiable {
     var startPosition: TimeInterval
     let playlist: VideoPlaylistPlaybackContext?
     let hasResolvedLinkSource: Bool
+    let usesRecentSourcePosition: Bool
 
     // The link resolver already validated this physical item and, when
     // specified, its provider-native file ID. Do not rediscover alternatives.
-    init(resolvedLinkItem item: MediaItem) {
+    init(resolvedLinkItem item: MediaItem, usesRecentSourcePosition: Bool = false) {
         self.item = item
         self.startPosition = item.resumePosition ?? 0
         self.playlist = nil
         self.hasResolvedLinkSource = true
+        self.usesRecentSourcePosition = usesRecentSourcePosition
     }
 
     /// Resolves the show's remembered version HERE, so no play path can skip it.
@@ -41,6 +43,7 @@ struct PlozziOSPlaybackRequest: Identifiable {
         self.startPosition = startPosition
         self.playlist = playlist
         self.hasResolvedLinkSource = false
+        self.usesRecentSourcePosition = false
     }
 }
 
@@ -209,7 +212,9 @@ struct PlozziOSPlayerView: View {
                     if await openExternalPlayer(item: item) { return }
                     guard !Task.isCancelled, isPresented, isCurrentPlaybackSession else { return }
                     orientation.beginPlayback()
-                    viewModel = makeViewModel(item: item, startPosition: request.startPosition)
+                    viewModel = makeViewModel(
+                        item: item, startPosition: request.usesRecentSourcePosition ? nil : request.startPosition
+                    )
                     PlozziOSScreenshotSeed.freezeIfRequested(viewModel)
                 }
                 return
@@ -409,10 +414,20 @@ struct PlozziOSPlayerView: View {
         if versionChoice.prompt == nil {
             let item = activeItem ?? request.item
             let behavior = item.effectiveDiscPlayback(default: appModel.settings.playback.settings.discPlayback)
-            PlayerLoadingOverlay(
-                viewModel: viewModel,
-                discMenuRequested: behavior == .openMenu
-            )
+            if viewModel?.showsForegroundRecoveryPicture == true {
+                ProgressView()
+                    .controlSize(.small)
+                    .tint(.white)
+                    .padding()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    .allowsHitTesting(false)
+                    .accessibilityIdentifier("player-foreground-recovery")
+            } else {
+                PlayerLoadingOverlay(
+                    viewModel: viewModel,
+                    discMenuRequested: behavior == .openMenu
+                )
+            }
         }
     }
 
@@ -563,7 +578,7 @@ struct PlozziOSPlayerView: View {
 
     private func makeViewModel(
         item: MediaItem,
-        startPosition: TimeInterval,
+        startPosition: TimeInterval?,
         adoptedResolved: PlayerViewModel.PrefetchedPlayback? = nil,
         continuation: PlaybackContinuation? = nil
     ) -> PlayerViewModel {
@@ -602,7 +617,8 @@ struct PlozziOSPlayerView: View {
             engineFactory: PlozziOSPlaybackEngineComposition.engineFactory(
                 networkFileResolver: appModel.mediaShareRuntime.networkFileResolver,
                 authenticatedHTTPResolver: resolver,
-                playbackPreferences: PlaybackPreferencesStore(namespace: appModel.profiles.activeNamespace)
+                playbackPreferences: PlaybackPreferencesStore(namespace: appModel.profiles.activeNamespace),
+                sourceCacheProfileID: appModel.profiles.activeProfileID
             ),
             authenticatedHTTPResolver: resolver,
             neighborResolver: neighborResolver,
@@ -624,6 +640,23 @@ struct PlozziOSPlayerView: View {
                         accountID: item.sourceAccountID ?? session.primaryAccountID,
                         itemID: item.id, mutation: nil, serverScope: session.serverScope
                     )
+                }
+            },
+            readLocalSourcePosition: { [weak model] request in
+                guard let model, model.isCurrentPlaybackSession(session),
+                      let recent = model.recentCloudPlayback,
+                      recent.sourceID == request.sourceDiskReadAheadRetentionID(profileID: session.profileID)
+                else { return nil }
+                return recent.position
+            },
+            rememberLocalSourcePosition: { [weak model] request, position in
+                guard let model, model.isCurrentPlaybackSession(session),
+                      let sourceID = request.sourceDiskReadAheadRetentionID(profileID: session.profileID)
+                else { return }
+                if let position {
+                    model.recentCloudPlayback = (sourceID, position)
+                } else if model.recentCloudPlayback?.sourceID == sourceID {
+                    model.recentCloudPlayback = nil
                 }
             },
             onPlaybackStarted: { [weak model] in

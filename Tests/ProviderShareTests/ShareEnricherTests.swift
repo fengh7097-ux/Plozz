@@ -81,6 +81,46 @@ final class ShareEnricherTests: XCTestCase {
         }
     }
 
+    func testSeriesMatchingUsesShowFolderYearAndIgnoresSeasonAndSpecialYears() async {
+        actor RequestRecorder: ShareMetadataResolving {
+            var requests: [ShareEnrichRequest] = []
+            func resolve(_ request: ShareEnrichRequest) async -> EnrichmentRecord {
+                requests.append(request)
+                return .init(overview: "Fixture overview")
+            }
+        }
+        for onDemand in [false, true] {
+            let directory = tempDir()
+            defer { try? FileManager.default.removeItem(at: directory) }
+            let store = ShareCatalogStore(accountKey: "series-premiere", directory: directory)
+            var premiere = episode("Shows/Foundry (2017)/Season 2/Foundry (2021) S02E01.mkv", series: "Foundry", s: 2, e: 1)
+            premiere.year = 2021
+            premiere.metadataRoot = "Shows/Foundry (2017)"
+            var season = episode("Shows/Kiln/Season 2 (2021)/Kiln (2021) S02E01.mkv", series: "Kiln", s: 2, e: 1)
+            season.year = 2021
+            season.metadataRoot = "Shows/Kiln/Season 2 (2021)"
+            var special = episode("Shows/Furnace (2023)/Furnace (2023) S00E01.mkv", series: "Furnace", s: 0, e: 1)
+            special.year = 2023
+            special.metadataRoot = "Shows/Furnace (2023)"
+            await store.upsert([premiere, season, special], scanID: 1)
+
+            let recorder = RequestRecorder()
+            let enricher = ShareEnricher(store: store, resolver: recorder)
+            if onDemand {
+                for asset in [premiere, season, special] {
+                    if let key = asset.seriesKey { await enricher.enrichOne(itemID: ShareCatalogID.series(key)) }
+                }
+            } else {
+                await enricher.enrichPending()
+            }
+            let requests = await recorder.requests
+            XCTAssertEqual(requests.count, 3)
+            XCTAssertEqual(requests.first { $0.title == "Foundry" }?.seriesPremiereYear, 2017)
+            XCTAssertNil(requests.first { $0.title == "Kiln" }?.seriesPremiereYear)
+            XCTAssertNil(requests.first { $0.title == "Furnace" }?.seriesPremiereYear)
+        }
+    }
+
     func testEnrichmentStampsIDsOverviewAndArtOntoItems() async {
         let store = ShareCatalogStore(accountKey: "a", directory: tempDir())
         await store.upsert([movie("Movies/The Matrix (1999).mkv", "The Matrix", 1999)], scanID: 1)

@@ -1358,6 +1358,7 @@ struct PlozziOSTabShell: View {
 
     private func refreshUpcoming() async {
         let scope = upcomingScopeKey
+        let movieMetadata = await UpcomingFeedLoader.currentMovieMetadata()
         let accounts = appModel.upcomingAccounts
         let saved = appModel.resolvedUniversalWatchlistItems(candidates: [])
         let region = Locale.current.region?.identifier
@@ -1370,11 +1371,11 @@ struct PlozziOSTabShell: View {
             regionCode: region, requestServerURL: seer.savedBaseURLString
         )
         let isCurrent: @MainActor @Sendable () -> Bool = {
-            appModel.isLiveTVProfileAuthorized && upcomingScopeKey == scope
+            appModel.isLiveTVProfileAuthorized && upcomingScopeKey == scope && movieMetadata.isCurrent
         }
         await sharedHomeViewModel.upcoming.refresh(
-            scope: scope, namespace: appModel.profiles.activeNamespace,
-            cacheScope: upcomingFeedLoader == nil ? cacheScope : nil,
+            scope: movieMetadata.scopeKey(scope), namespace: appModel.profiles.activeNamespace,
+            cacheScope: upcomingFeedLoader == nil ? movieMetadata.scopeKey(cacheScope) : nil,
             rehydrate: appModel.mediaItemActionHandler.rehydratePersistedArtwork,
             isCurrent: isCurrent
         ) { progress in
@@ -1387,7 +1388,7 @@ struct PlozziOSTabShell: View {
                 requestedTitles: {
                     try await seer.personallyRequestedTitles(identity: identity, language: language)
                 },
-                isCurrent: isCurrent, onProgress: progress
+                isCurrent: isCurrent, onProgress: progress, movieMetadata: movieMetadata
             )
         }
     }

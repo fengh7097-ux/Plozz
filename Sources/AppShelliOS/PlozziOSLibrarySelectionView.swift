@@ -6,6 +6,7 @@ import FeatureHomeCore
 import FeatureLiveTV
 import FeatureLiveTVCore
 import FeatureSettings
+import ProviderGuangya
 import SwiftUI
 
 struct PlozziOSLibrarySelectionView: View {
@@ -49,6 +50,9 @@ struct PlozziOSLibrarySelectionView: View {
         .task(id: loadID) {
             guard appModel.plexHomeUsers.pendingPlexPINRequest == nil else { return }
             await loadLibraries()
+        }
+        .onChange(of: appModel.guangyaLibraryMountRevision) {
+            Task { await loadLibraries(showProgress: false) }
         }
         .interactiveDismissDisabled()
     }
@@ -122,6 +126,17 @@ struct PlozziOSLibrarySelectionView: View {
 
     @ViewBuilder
     private var content: some View {
+        let cloudAccounts = appModel.accountsProviders.accounts.filter {
+            accountIDs.contains($0.id) && $0.server.provider == .guangya
+                && appModel.accountsProviders.activeAccountIDs.contains($0.id)
+        }
+        ForEach(cloudAccounts) { account in
+            if let provider = appModel.accountsProviders.provider(forAccountID: account.id) as? GuangyaProvider {
+                Section(account.server.name) {
+                    GuangyaBrowseFilesLink(appModel: appModel, provider: provider)
+                }
+            }
+        }
         if !guides.isEmpty {
             Section {
                 if libraries.isEmpty { Label("Playlist added", systemImage: "checkmark.circle") }
@@ -129,7 +144,7 @@ struct PlozziOSLibrarySelectionView: View {
                 Text("You can start watching while the guide loads.")
             }
         }
-        if libraries.isEmpty && guides.isEmpty {
+        if libraries.isEmpty && guides.isEmpty && cloudAccounts.isEmpty {
             Section {
                 ContentUnavailableView(
                     loadFailed ? "Couldn’t Load Libraries" : "No Video Libraries",
@@ -210,11 +225,11 @@ struct PlozziOSLibrarySelectionView: View {
     }
 
     @MainActor
-    private func loadLibraries() async {
+    private func loadLibraries(showProgress: Bool = true) async {
         let scope = loadID
         loadGeneration += 1
         let generation = loadGeneration
-        isLoading = true
+        if showProgress { isLoading = true }
         failures = [:]
         let accounts = appModel.accountsProviders.resolvedAccounts(withIDs: accountIDs)
         let discovery = await HomeAggregator().libraryDiscovery(

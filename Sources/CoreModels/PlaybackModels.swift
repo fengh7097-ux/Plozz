@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// Credential-free instructions for loading a text subtitle sidecar.
@@ -387,6 +388,18 @@ public struct PlaybackRequest: Hashable, Sendable {
     /// Credential-free source resolved at the engine boundary. Network files
     /// use this path and never carry a diagnostic or placeholder URL.
     public var playbackSource: PlaybackSource?
+    /// The original-file reader may validate and reopen its recent disk data for
+    /// the same user, cloud account and physical file.
+    public func sourceDiskReadAheadRetentionID(profileID: String?) -> String? {
+        guard let profileID, !isTranscoding, streamingOptions == nil,
+              case .authenticatedHTTP(let locator)? = playbackSource,
+              locator.provider == .guangya, locator.deliveryMode == .directFile,
+              locator.purpose == .mediaStream else { return nil }
+        let parts = [profileID, locator.accountID, locator.credentialRevision.rawValue.uuidString,
+                     locator.mediaSourceID ?? locator.itemID]
+        let identity = parts.map { "\($0.utf8.count):\($0)" }.joined()
+        return SHA256.hash(data: Data(identity.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
     /// Provider-supplied original media bytes for offline download. This is
     /// independent of `playbackSource`, which may intentionally be a transcode.
     public var originalFileSource: PlaybackSource?

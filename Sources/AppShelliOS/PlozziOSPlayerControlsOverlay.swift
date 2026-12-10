@@ -139,6 +139,7 @@ struct PlozziOSPlayerControlsOverlay: View {
                         PlozziOSPlayerTopBar(
                             subtitleLayout: viewModel.controls.subtitleLayout,
                             pictureInPictureAvailable: pictureInPicture.isAvailable,
+                            sourceDownloadBytesPerSecond: viewModel.controls.sourceDownloadBytesPerSecond,
                             onTogglePictureInPicture: {
                                 pictureInPicture.toggle()
                                 noteInteraction()
@@ -720,8 +721,10 @@ struct PlozziOSPlayerCloseButton: View {
 private struct PlozziOSPlayerTopBar: View {
     let subtitleLayout: SubtitleControlsLayout
     let pictureInPictureAvailable: Bool
+    let sourceDownloadBytesPerSecond: Double?
     let onTogglePictureInPicture: () -> Void
     let onClose: () -> Void
+    @Environment(\.locale) private var locale
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
@@ -744,6 +747,22 @@ private struct PlozziOSPlayerTopBar: View {
             }
             .reportSubtitleControlsFrame(in: subtitleLayout, region: .topControls)
 
+            if let speed = sourceDownloadBytesPerSecond {
+                let value = (speed / 1_000_000).formatted(.number.precision(.fractionLength(1)).locale(locale))
+                Label {
+                    Text(verbatim: "\(value) MB/s")
+                        .monospacedDigit()
+                } icon: {
+                    Image(systemName: "arrow.down")
+                }
+                .font(.caption)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .background(.black.opacity(0.5), in: Capsule())
+                .frame(minHeight: 44)
+                .accessibilityIdentifier("player-source-download-rate")
+                .allowsHitTesting(false)
+            }
             Spacer(minLength: 0)
         }
         .foregroundStyle(.white)
@@ -980,7 +999,7 @@ struct PlozziOSPlayerTimeline: View {
 
     var body: some View {
         let diskReadAhead = model.diskReadAhead
-        let diskTimeRanges = diskReadAhead?.timeRanges ?? (model.usesSourceDiskReadAhead ? [] : nil)
+        let diskTimeRanges = diskReadAhead.flatMap { $0.timeRanges.isEmpty ? nil : $0.timeRanges }
         PlayerClockTimeline(model: model, enabled: model.timelineClock.isEnabled) { clock in
             let visibleClock = isScrubbing ? nil : clock
             let durationTime = playbackTime(model.duration)
@@ -1002,8 +1021,16 @@ struct PlozziOSPlayerTimeline: View {
                 .accessibilityLabel("Playback position")
                 .accessibilityIdentifier("player-timeline-scrubber")
                 .overlay(alignment: .topTrailing) {
-                    if !isScrubbing, let diskReadAhead {
-                        diskReadAheadLabel(diskReadAhead)
+                    if !isScrubbing {
+                        if let diskReadAhead {
+                            diskReadAheadLabel(diskReadAhead)
+                        } else if model.usesSourceDiskReadAhead {
+                            Text(verbatim: "磁盘预读未启用")
+                                .font(.caption2)
+                                .foregroundStyle(.white.opacity(0.85))
+                                .allowsHitTesting(false)
+                                .offset(y: -8)
+                        }
                     }
                 }
                 timeButton(

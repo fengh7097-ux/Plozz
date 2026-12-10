@@ -19,6 +19,7 @@ public extension MetadataQuery {
             ids.append("\(namespace.rawValue):\(value.utf8.count):\(value)")
         }
         var parts = [contentType.rawValue, kind.rawValue, "text-language-v2:\(metadataLanguage)"]
+        if let localFileMatchingCacheKey { parts.append(localFileMatchingCacheKey) }
         if let scheduleStartDate {
             parts.append("schedule-from:\(scheduleStartDate.timeIntervalSince1970)")
         }
@@ -53,7 +54,7 @@ public extension MetadataQuery {
             merged[key] = value
         }
         guard merged.count != providerIDs.count else { return self }
-        return MetadataQuery(
+        var refined = MetadataQuery(
             contentType: contentType,
             kind: kind,
             title: title,
@@ -69,6 +70,8 @@ public extension MetadataQuery {
             metadataLanguage: metadataLanguage,
             scheduleStartDate: scheduleStartDate
         )
+        refined.requiresExactTMDbMatch = requiresExactTMDbMatch
+        return refined
     }
 
     internal func hasConflictingIdentity(with candidate: [String: String]) -> Bool {

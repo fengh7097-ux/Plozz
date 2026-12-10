@@ -253,6 +253,7 @@ struct HomeTab: View {
 
     private func refreshUpcoming() async {
         let scope = upcomingScopeKey
+        let movieMetadata = await UpcomingFeedLoader.currentMovieMetadata()
         let profileID = profilesModel?.activeProfileID
         let accounts = upcomingAccounts()
         let saved = upcomingWatchlist()
@@ -266,11 +267,12 @@ struct HomeTab: View {
         )
         let isCurrent: @MainActor @Sendable () -> Bool = {
             isProfileAuthorized() && profilesModel?.activeProfileID == profileID
-                && upcomingScopeKey == scope
+                && upcomingScopeKey == scope && movieMetadata.isCurrent
                 && seer.requestIdentity == identity
         }
         await sharedHomeViewModel.upcoming.refresh(
-            scope: scope, namespace: libraryPreferencesNamespace, cacheScope: cacheScope,
+            scope: movieMetadata.scopeKey(scope), namespace: libraryPreferencesNamespace,
+            cacheScope: movieMetadata.scopeKey(cacheScope),
             rehydrate: { mediaItemActionHandler?.rehydratePersistedArtwork($0) ?? $0 },
             isCurrent: isCurrent
         ) { progress in
@@ -280,7 +282,7 @@ struct HomeTab: View {
                 requestedTitles: {
                     try await seer.personallyRequestedTitles(identity: identity, language: language)
                 },
-                isCurrent: isCurrent, onProgress: progress
+                isCurrent: isCurrent, onProgress: progress, movieMetadata: movieMetadata
             )
         }
     }

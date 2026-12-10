@@ -561,8 +561,11 @@ public struct TMDbMetadataProvider: ArtworkProvider {
         if let year = query.year { path += "&\(query.isTV ? "first_air_date_year" : "year")=\(year)" }
         // Identity can be an English release alias even when neither the localized
         // display title nor the original-language title matches it.
-        let languages = query.metadataLanguage == "en" ? ["en"] : [query.metadataLanguage, "en"]
-        for language in languages {
+        let languages = query.requiresExactTMDbMatch
+            ? [query.artworkLocale, query.metadataLanguage, "en"]
+            : [query.metadataLanguage, "en"]
+        var attemptedLanguages = Set<String>()
+        for language in languages where attemptedLanguages.insert(language).inserted {
             try Task.checkCancellation()
             guard let url = url(path, language: language),
                   let results = try await detailResponse(SearchResponse.self, url: url)?.results,
@@ -623,6 +626,9 @@ public struct TMDbMetadataProvider: ArtworkProvider {
     }
 
     private func resolveID(for query: MetadataQuery, forceTV: Bool = false) async -> String? {
+        if query.requiresExactTMDbMatch {
+            return try? await detailID(for: forceTV ? query.seriesScoped : query)
+        }
         if let stamped = stampedID(for: query, forceTV: forceTV) { return stamped }
         return await search(query, forceTV: forceTV)?.id.map(String.init)
     }

@@ -22,6 +22,8 @@ public struct EngineDiskReadAhead: Equatable, Sendable {
     /// Contiguous cached bytes from the main reader to the first gap.
     public let aheadBytes: Int64
     public let activeRequests: Int
+    public let requestLimit: Int?
+    public let receivingRequests: Int?
     /// Playback seconds for cached spans whose time mapping the engine can establish.
     public let timeRanges: [ClosedRange<Double>]
     /// Cumulative source bytes received during this cache session.
@@ -30,12 +32,15 @@ public struct EngineDiskReadAhead: Equatable, Sendable {
 
     public init(
         residentBytes: Int64, effectiveBudgetBytes: Int64, aheadBytes: Int64, activeRequests: Int,
-        timeRanges: [ClosedRange<Double>] = [], receivedBytes: Int64? = nil, isRecovering: Bool = false
+        timeRanges: [ClosedRange<Double>] = [], receivedBytes: Int64? = nil, isRecovering: Bool = false,
+        requestLimit: Int? = nil, receivingRequests: Int? = nil
     ) {
         self.residentBytes = residentBytes
         self.effectiveBudgetBytes = effectiveBudgetBytes
         self.aheadBytes = aheadBytes
         self.activeRequests = activeRequests
+        self.requestLimit = requestLimit
+        self.receivingRequests = receivingRequests
         self.timeRanges = timeRanges
         self.receivedBytes = receivedBytes
         self.isRecovering = isRecovering
@@ -45,7 +50,8 @@ public struct EngineDiskReadAhead: Equatable, Sendable {
         EngineSessionCache(
             residentBytes: residentBytes, effectiveBudgetBytes: effectiveBudgetBytes,
             sourceAheadBytes: aheadBytes, sourceActiveRequests: activeRequests,
-            sourceReceivedBytes: receivedBytes, sourceIsRecovering: isRecovering
+            sourceReceivedBytes: receivedBytes, sourceIsRecovering: isRecovering,
+            sourceRequestLimit: requestLimit, sourceReceivingRequests: receivingRequests
         )
     }
 }
@@ -208,6 +214,11 @@ public protocol VideoEngine: AnyObject {
     /// restore it at the preserved position; engines that remain valid can no-op.
     /// The caller reconciles play/pause intent after this returns.
     func reloadAfterForeground() async throws
+
+    /// Temporarily presents the previous picture while rebuilding the same item.
+    func showForegroundRecoveryPicture() -> Bool
+    func clearForegroundRecoveryPicture()
+    var sourceDownloadByteCount: Int64? { get }
 
     /// Seeks to `seconds`, clamped into the playable range.
     func seek(to seconds: TimeInterval) async
@@ -531,6 +542,9 @@ public extension VideoEngine {
 
     /// Default: the engine's playback resources survive background suspension.
     func reloadAfterForeground() async throws {}
+    func showForegroundRecoveryPicture() -> Bool { false }
+    func clearForegroundRecoveryPicture() {}
+    var sourceDownloadByteCount: Int64? { diskReadAhead?.receivedBytes }
 
     /// Default: engines that don't track buffering report no buffer fill.
     var bufferedPosition: TimeInterval { 0 }

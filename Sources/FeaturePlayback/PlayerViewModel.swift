@@ -131,6 +131,7 @@ public final class PlayerViewModel {
     /// Off once frames advance (or on failure). Lets the view keep a single
     /// spinner across the `.loading` → `.ready` boundary.
     public var showBringUpSpinner: Bool {
+        if showsForegroundRecoveryPicture { return false }
         #if canImport(UIKit)
         if isDiscMenuPlayback, let state = engine.discMenu {
             if case .failed = phase { return false }
@@ -682,6 +683,7 @@ public final class PlayerViewModel {
     /// engine rebuilds its media pipeline at the preserved position. Owned by
     /// ``ForegroundReloadCoordinator``; forwarded so `showBringUpSpinner` reads it.
     public var isRecoveringAfterForeground: Bool { foregroundReload.isRecovering }
+    public var showsForegroundRecoveryPicture: Bool { foregroundReload.showsHeldPicture }
 
     /// Persisted player preferences (e.g. last-used playback speed).
     private let preferencesStore: PlaybackPreferencesStoring
@@ -805,6 +807,8 @@ public final class PlayerViewModel {
     /// the player is usable standalone / in tests.
     private let onPlaybackStopped: @Sendable (_ position: TimeInterval, _ watchedPercent: Double) -> Void
     private let onPlaybackStoppedWithoutProgress: @Sendable () -> Void
+    private let readLocalSourcePosition: @MainActor (PlaybackRequest) -> TimeInterval?
+    private let rememberLocalSourcePosition: @MainActor (PlaybackRequest, TimeInterval?) -> Void
     @ObservationIgnored private var suppressesShellProgress = false
 
     /// Called once the live playback session has actually begun (right after the
@@ -894,6 +898,8 @@ public final class PlayerViewModel {
         seriesIDResolver: (@Sendable () async -> [String: String]?)? = nil,
         onPlaybackStopped: @escaping @Sendable (_ position: TimeInterval, _ watchedPercent: Double) -> Void = { _, _ in },
         onPlaybackStoppedWithoutProgress: @escaping @Sendable () -> Void = {},
+        readLocalSourcePosition: @escaping @MainActor (PlaybackRequest) -> TimeInterval? = { _ in nil },
+        rememberLocalSourcePosition: @escaping @MainActor (PlaybackRequest, TimeInterval?) -> Void = { _, _ in },
         onPlaybackStarted: @escaping @Sendable () -> Void = {},
         onPlaybackCheckpoint: @escaping @Sendable (_ position: TimeInterval, _ watchedPercent: Double) -> Void = { _, _ in },
         onTrackerPlayback: @escaping @Sendable (TrackerPlaybackSample) -> Void = { _ in },
@@ -947,6 +953,8 @@ public final class PlayerViewModel {
         self.seriesIDResolver = seriesIDResolver
         self.onPlaybackStopped = onPlaybackStopped
         self.onPlaybackStoppedWithoutProgress = onPlaybackStoppedWithoutProgress
+        self.readLocalSourcePosition = readLocalSourcePosition
+        self.rememberLocalSourcePosition = rememberLocalSourcePosition
         self.onPlaybackStarted = onPlaybackStarted
         self.scrobblesLibraryItem = (offlineItem ?? episodeItem).map {
             !$0.isExtra && !$0.isTrailer && !$0.isYouTubeTrailer
@@ -1628,7 +1636,7 @@ public final class PlayerViewModel {
             } else if let resumeOverride {
                 startPosition = resumeOverride
             } else {
-                let base = startPositionOverride ?? request.startPosition
+                let base = startPositionOverride ?? readLocalSourcePosition(request) ?? request.startPosition
                 startPosition = playbackSettings.resumeRewindInterval.applied(to: base)
             }
 
@@ -3108,6 +3116,12 @@ public final class PlayerViewModel {
             ? max(engine.furthestObservedPosition, engine.currentTime)
             : suspendedPosition ?? currentResumePosition()
         let finalDuration = progressReporter.knownPlaybackDuration()
+        if let request, didReachNaturalEnd || finishedAtCredits {
+            rememberLocalSourcePosition(request, nil)
+        } else if let request, finalPosition.isFinite, finalPosition > 0,
+                  engine.hasPresentedVideoFrame || suspendedPosition != nil {
+            rememberLocalSourcePosition(request, finalPosition)
+        }
         let percent = WatchProgressMath.watchedPercent(
             position: finalPosition, engineDuration: finalDuration ?? 0, itemRuntime: nil
         )
@@ -3291,6 +3305,7 @@ public final class PlayerViewModel {
         controls.currentSeconds = 0
         controls.bufferedSeconds = 0
         controls.diskReadAhead = nil
+        controls.sourceDownloadBytesPerSecond = nil
         controls.usesSourceDiskReadAhead = false
         controls.isScrubbing = false
         controls.previewImage = nil

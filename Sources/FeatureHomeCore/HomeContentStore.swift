@@ -380,6 +380,11 @@ public final class HomeContentStore: HomeContentStoring, @unchecked Sendable {
     private func visible(_ stored: Stored?) -> HomeViewModel.Content? {
         guard let stored, Date().timeIntervalSince(stored.savedAt) < maxAge,
               !stored.content.isEmpty else { return nil }
+        // Earlier Guangya providers published the file browser as a Home library.
+        // Discard those launch rows before the first frame, including their legacy tiles.
+        guard !stored.content.libraries.contains(where: {
+            $0.providerKind == .guangya && $0.library.kind == .folder
+        }) else { return nil }
         return stored.content
     }
 

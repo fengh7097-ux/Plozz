@@ -111,11 +111,14 @@ public struct EngineSessionCache: Equatable, Sendable {
     /// Cumulative source bytes received even if they are no longer in the cache.
     public let sourceReceivedBytes: Int64?
     public let sourceIsRecovering: Bool?
+    public let sourceRequestLimit: Int?
+    public let sourceReceivingRequests: Int?
 
     public init(residentBytes: Int64, effectiveBudgetBytes: Int64,
                 storage: Storage = .disk, targetSeconds: Double? = nil, byteLimitReached: Bool = false,
                 sourceAheadBytes: Int64? = nil, sourceActiveRequests: Int? = nil,
-                sourceReceivedBytes: Int64? = nil, sourceIsRecovering: Bool? = nil) {
+                sourceReceivedBytes: Int64? = nil, sourceIsRecovering: Bool? = nil,
+                sourceRequestLimit: Int? = nil, sourceReceivingRequests: Int? = nil) {
         self.residentBytes = residentBytes
         self.effectiveBudgetBytes = effectiveBudgetBytes
         self.storage = storage
@@ -125,5 +128,7 @@ public struct EngineSessionCache: Equatable, Sendable {
         self.sourceActiveRequests = sourceActiveRequests
         self.sourceReceivedBytes = sourceReceivedBytes
         self.sourceIsRecovering = sourceIsRecovering
+        self.sourceRequestLimit = sourceRequestLimit
+        self.sourceReceivingRequests = sourceReceivingRequests
     }
 }

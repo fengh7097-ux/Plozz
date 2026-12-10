@@ -838,6 +838,21 @@ struct CatalogReadQueries {
         return alternates.sorted { $0.count > $1.count }
     }
 
+    /// A year belongs to the series only when a matching show directory declares it.
+    func seriesFolderPremiereYear(seriesKey: String, storedTitle: String) -> Int? {
+        guard connection.hasColumn(table: "assets", column: "metadata_root") else { return nil }
+        var years = Set<Int>()
+        query("""
+        SELECT DISTINCT metadata_root FROM assets
+        WHERE series_key=? AND kind='episode' AND season > 0 AND metadata_root IS NOT NULL;
+        """, bind: { self.bindText($0, 1, seriesKey) }) { stmt in
+            guard let path = self.columnText(stmt, 0),
+                  let year = ShareMediaParser.declaredSeriesFolderYear(path, title: storedTitle) else { return }
+            years.insert(year)
+        }
+        return years.count == 1 ? years.first : nil
+    }
+
     /// The explicit TheTVDB id a series' folder/filenames declared via a
     /// `[tvdb-####]` tag, or nil. Read from a sample rel_path — the enricher uses it
     /// to resolve metadata authoritatively by id instead of an ambiguous title search.

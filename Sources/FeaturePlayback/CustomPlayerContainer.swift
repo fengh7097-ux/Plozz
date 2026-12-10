@@ -383,6 +383,10 @@ final class PlayerInputViewController: UIViewController, UIGestureRecognizerDele
 
     private let playerInputView = PlayerInputView()
     private let videoPresentation = VideoPresentationView(frame: .zero)
+    #if os(iOS)
+    private var sourceDownloadRate = SourceDownloadRate()
+    private var nextDownloadSample: TimeInterval = 0
+    #endif
 
     init(
         engine: any VideoEngine, model: PlayerControlsModel, actions: PlayerActions,
@@ -764,6 +768,16 @@ final class PlayerInputViewController: UIViewController, UIGestureRecognizerDele
             if model.usesSourceDiskReadAhead != usesSourceDiskReadAhead {
                 model.usesSourceDiskReadAhead = usesSourceDiskReadAhead
             }
+            let now = ProcessInfo.processInfo.systemUptime
+            if now >= nextDownloadSample {
+                nextDownloadSample = now + 1
+                let rate = sourceDownloadRate.sample(bytes: engine.sourceDownloadByteCount, at: now)
+                if model.sourceDownloadBytesPerSecond != rate { model.sourceDownloadBytesPerSecond = rate }
+            }
+        } else if nextDownloadSample > 0 {
+            nextDownloadSample = 0
+            sourceDownloadRate = SourceDownloadRate()
+            model.sourceDownloadBytesPerSecond = nil
         }
         #else
         // An advancing preview is active transport even though its video is paused.

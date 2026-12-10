@@ -17,6 +17,31 @@ extension UniversalWatchlistHost {
 }
 
 public enum UpcomingFeedLoader {
+    /// Use one effective credential for a refresh and its saved results.
+    public struct MovieMetadata: Sendable {
+        let access: TMDbAccess
+        private let revision: UInt64
+
+        init(access: TMDbAccess, revision: UInt64 = TMDBUserKeyStore.mutationRevision) {
+            self.access = access
+            self.revision = revision
+        }
+
+        public var isCurrent: Bool { revision == TMDBUserKeyStore.mutationRevision }
+
+        public func scopeKey(_ scope: String) -> String {
+            "\(scope)|tmdb:\(access.availabilityCacheIdentity)"
+        }
+    }
+
+    public static func currentMovieMetadata() async -> MovieMetadata {
+        await Task.detached(priority: .utility) {
+            let revision = TMDBUserKeyStore.mutationRevision
+            let access = HouseholdMetadataRuntime.providerConfig().tmdb
+            return MovieMetadata(access: access, revision: revision)
+        }.value
+    }
+
     public static func scopeKey(
         profileID: String, accounts: [ResolvedAccount],
         requestIdentity: SeerRequestIdentity, connectionRevision: UUID?,
@@ -52,9 +77,8 @@ public enum UpcomingFeedLoader {
         schedule: @escaping @Sendable (MediaItem, DateInterval) async throws -> [UpcomingEpisode] = {
             try await SeriesScheduleResolver.shared.calendarEpisodes(for: MetadataQuery($0), in: $1)
         },
-        movieAvailability: @escaping @Sendable (MediaItem, String) async -> ExternalTitleAvailability = {
-            await ExternalTitleMetadataResolver.shared.availability(for: $0, regionCode: $1)
-        }
+        movieMetadata: MovieMetadata? = nil,
+        movieAvailability: (@Sendable (MediaItem, String) async -> ExternalTitleAvailability)? = nil
     ) async throws -> UpcomingFeedSnapshot {
         try await checkScope(isCurrent)
         let savedTitles = watchlist.filter { $0.kind == .movie || $0.kind == .series }
@@ -88,7 +112,20 @@ public enum UpcomingFeedLoader {
                             return (releases, evidence.failed)
                         }
                         guard let regionCode else { return ([], false) }
-                        let availability = await movieAvailability(item, regionCode)
+                        let availability: ExternalTitleAvailability
+                        if let movieAvailability {
+                            availability = await movieAvailability(item, regionCode)
+                        } else {
+                            let metadata: MovieMetadata
+                            if let movieMetadata { metadata = movieMetadata }
+                            else { metadata = await currentMovieMetadata() }
+                            try await checkScope(isCurrent)
+                            guard metadata.isCurrent else { throw CancellationError() }
+                            availability = await ExternalTitleMetadataResolver.shared.availability(
+                                for: item, regionCode: regionCode, tmdbAccess: metadata.access
+                            )
+                            guard metadata.isCurrent else { throw CancellationError() }
+                        }
                         guard availability.releaseDatesAvailable != false else { throw AppError.notFound }
                         let releases = UpcomingReleaseBuilder.movies(
                             availability.releaseEvents,

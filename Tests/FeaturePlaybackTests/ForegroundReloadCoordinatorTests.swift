@@ -190,6 +190,41 @@ final class ForegroundReloadCoordinatorTests: XCTestCase {
         XCTAssertEqual(engine.reloadCount, 0, "The background generation was already consumed")
     }
 
+    func testQuickReturnDoesNotReapplyTracksToTheExistingPipeline() async {
+        let (sut, host, engine) = makeSUT(isPlozzigen: true, intendsPlayback: false)
+        engine.currentTime = 130
+        engine.needsBackgroundReload = false
+        sut.captureBeforeSuspension()
+        sut.markEnteredBackground()
+
+        await sut.resume()
+
+        XCTAssertEqual(engine.reloadCount, 0)
+        XCTAssertFalse(host.reapplyCalled)
+        XCTAssertTrue(engine.isPaused)
+    }
+
+    func testRebuiltPipelineKeepsItsPictureThroughPositionRestoration() async {
+        let (sut, host, engine) = makeSUT(intendsPlayback: false)
+        engine.currentTime = 130
+        sut.captureBeforeSuspension()
+        sut.markEnteredBackground()
+        engine.onReload = {
+            XCTAssertTrue(sut.showsHeldPicture)
+            engine.currentTime = 0
+        }
+        host.onRestorePosition = {
+            XCTAssertTrue(sut.showsHeldPicture)
+        }
+
+        await sut.resume()
+
+        XCTAssertEqual(engine.seekTargets, [130])
+        XCTAssertTrue(engine.isPaused)
+        XCTAssertFalse(sut.showsHeldPicture)
+        XCTAssertEqual(engine.foregroundPictureReleaseCount, 1)
+    }
+
     // MARK: - Happy path
 
     func testHappyPathPlayingIntent() async {
@@ -336,6 +371,7 @@ private final class ReloadSpyHost: ForegroundReloadCoordinatorHost {
     var tokenValue = UUID()
     var playbackIdentity: UInt = 0
     var restoreError: AppError?
+    var onRestorePosition: (() -> Void)?
 
     private(set) var reapplyCalled = false
     private(set) var reapplyEngine: (any VideoEngine)?
@@ -379,6 +415,7 @@ private final class ReloadSpyHost: ForegroundReloadCoordinatorHost {
     var reloadPlaybackIdentity: UInt { playbackIdentity }
     var reloadPosition: TimeInterval { engine.currentTime }
     func reloadRestorePosition(_ position: TimeInterval) async throws {
+        onRestorePosition?()
         if let restoreError { throw restoreError }
         await engine.seek(to: position)
     }
@@ -428,6 +465,7 @@ private final class ReloadSpyEngine: VideoEngine {
     var stopCount = 0
     var lastPlaybackSpeed: Double?
     var seekTargets: [TimeInterval] = []
+    var foregroundPictureReleaseCount = 0
 
     /// Thrown from `reloadAfterForeground` when set.
     var reloadError: Error?
@@ -443,6 +481,9 @@ private final class ReloadSpyEngine: VideoEngine {
 
     func play() { playCount += 1; isPaused = false }
     func pause() { pauseCount += 1; isPaused = true }
+
+    func showForegroundRecoveryPicture() -> Bool { true }
+    func clearForegroundRecoveryPicture() { foregroundPictureReleaseCount += 1 }
 
     func reloadAfterForeground() async throws {
         reloadCount += 1

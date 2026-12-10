@@ -2923,6 +2923,12 @@ actor ShareCatalogStore {
         )
     }
 
+    func seriesFolderPremiereYear(seriesKey: String, storedTitle: String) -> Int? {
+        ensureOpen()
+        guard db != nil else { return nil }
+        return readQueries.seriesFolderPremiereYear(seriesKey: seriesKey, storedTitle: storedTitle)
+    }
+
     /// The explicit TheTVDB id a series' folder/filenames declared via `[tvdb-####]`.
     func seriesEmbeddedTVDBID(seriesKey: String) -> String? {
         ensureOpen()

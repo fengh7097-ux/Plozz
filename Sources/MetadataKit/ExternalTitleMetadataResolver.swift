@@ -19,8 +19,14 @@ public struct ExternalTitleMetadata: Sendable, Equatable {
 public actor ExternalTitleMetadataResolver {
     public static let shared = ExternalTitleMetadataResolver()
 
+    typealias AvailabilityLoader = @Sendable (TMDbAccess, MetadataQuery, String) async -> ExternalTitleAvailability
+
     private let pipeline: MetadataEnrichmentPipeline
-    private let tmdb: TMDbMetadataProvider
+    private let tmdbAccess: TMDbAccess
+    private let fetchAvailability: AvailabilityLoader
+    private static let loadTMDbAvailability: AvailabilityLoader = { access, query, region in
+        await TMDbMetadataProvider(access: access).externalAvailability(for: query, regionCode: region)
+    }
     private struct CachedAvailability {
         var value: ExternalTitleAvailability
         var expiresAt: Date
@@ -43,12 +49,18 @@ public actor ExternalTitleMetadataResolver {
             enrichmentConfig: enrichmentConfig,
             cache: cache
         )
-        tmdb = TMDbMetadataProvider(access: providerConfig.tmdb)
+        tmdbAccess = providerConfig.tmdb
+        fetchAvailability = Self.loadTMDbAvailability
     }
 
-    init(pipeline: MetadataEnrichmentPipeline) {
+    init(
+        pipeline: MetadataEnrichmentPipeline,
+        tmdbAccess: TMDbAccess = .disabled,
+        fetchAvailability: AvailabilityLoader? = nil
+    ) {
         self.pipeline = pipeline
-        tmdb = TMDbMetadataProvider(access: .disabled)
+        self.tmdbAccess = tmdbAccess
+        self.fetchAvailability = fetchAvailability ?? Self.loadTMDbAvailability
     }
 
     /// Home needs the same request identity as detail, not a second artwork or
@@ -122,9 +134,17 @@ public actor ExternalTitleMetadataResolver {
         for item: MediaItem,
         regionCode: String
     ) async -> ExternalTitleAvailability {
+        await availability(for: item, regionCode: regionCode, tmdbAccess: tmdbAccess)
+    }
+
+    package func availability(
+        for item: MediaItem,
+        regionCode: String,
+        tmdbAccess: TMDbAccess
+    ) async -> ExternalTitleAvailability {
         let query = MetadataQuery(item).seriesScoped
         let region = regionCode.uppercased()
-        let key = "\(query.enrichmentCacheKey)|region:\(region)"
+        let key = "\(tmdbAccess.availabilityCacheIdentity)|\(query.enrichmentCacheKey)|region:\(region)"
         if let cached = availabilityCache[key], cached.expiresAt > Date() {
             return cached.value
         }
@@ -132,12 +152,8 @@ public actor ExternalTitleMetadataResolver {
         if let inFlight = availabilityTasks[key] {
             return await inFlight.value
         }
-        let provider = tmdb
-        let task = Task {
-            await provider.externalAvailability(
-                for: query,
-                regionCode: region
-            )
+        let task = Task { [fetchAvailability] in
+            await fetchAvailability(tmdbAccess, query, region)
         }
         availabilityTasks[key] = task
         let resolved = await task.value

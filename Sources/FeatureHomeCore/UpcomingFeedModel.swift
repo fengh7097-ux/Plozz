@@ -55,7 +55,7 @@ public final class UpcomingFeedModel {
         self.cache = cache
         interestObservers = [
             Notification.Name.universalWatchlistDidChange, .universalWatchlistCacheDidLoad,
-            .personalRequestsDidChange
+            .personalRequestsDidChange, .tmdbUserKeyDidChange
         ].map { name in
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {

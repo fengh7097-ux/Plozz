@@ -53,6 +53,22 @@ final class HomeContentStoreTests: XCTestCase {
         XCTAssertNil(store.load())
     }
 
+    func testLegacyGuangyaBrowserLibraryIsNeverRestoredAsAHomeTile() {
+        let store = HomeContentStore(directory: tempDir)
+        var snapshot = content(latest: 1)
+        snapshot.libraries = [AggregatedLibrary(
+            accountID: "cloud", accountName: "Test", serverName: "Drive", providerKind: .guangya,
+            library: MediaLibrary(id: "guangya-root", title: "Drive", kind: .folder)
+        )]
+        store.save(snapshot)
+        XCTAssertNil(store.load())
+        XCTAssertNil(store.cachedRows)
+
+        snapshot.libraries[0].library = MediaLibrary(id: "guangya-library:movies", title: "Movies", kind: .movie)
+        store.save(snapshot)
+        XCTAssertEqual(store.load()?.libraries, snapshot.libraries)
+    }
+
     func testLibraryArtworkScopeSurvivesContainerRelocationAndKeepsProfilesSeparate() {
         var scopes = Set<String>()
         for namespace in [nil, "adult", "child"] as [String?] {

@@ -621,6 +621,13 @@ struct PlozziOSHomeView: View {
                 for: appModel.settings.homeVisibility.visibility
             )
         }
+        .background {
+            GuangyaCatalogHomeRefresh(
+                catalogKeys: appModel.visibleGuangyaCatalogKeys, status: appModel.shareScanStatus, viewModel: viewModel,
+                isVisible: appModel.allowsHomeContentLoading && scenePhase == .active && homeIsFrontmost && homePageIsVisible
+                    && playbackRequest == nil && pendingResumeRequest == nil
+            )
+        }
         .refreshHomeAtEpisodeRelease(
             viewModel, visibility: appModel.settings.homeVisibility.visibility,
             isVisible: scenePhase == .active && homeIsFrontmost && homePageIsVisible && appModel.allowsHomeContentLoading

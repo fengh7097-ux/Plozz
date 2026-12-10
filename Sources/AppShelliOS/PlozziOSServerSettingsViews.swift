@@ -6,6 +6,7 @@ import CoreNetworking
 import CoreUI
 import FeatureLiveTV
 import FeatureSettings
+import ProviderGuangya
 import FeatureSyncSetup
 import SwiftUI
 
@@ -123,7 +124,15 @@ struct MobileProfileSourceRoutes: ViewModifier {
                 AnyView(ProfileSourceDetail(
                     profileID: profile.id, accountID: accountID,
                     scope: { appModel.sourceSettingsScope(onAdd: onAdd, onAddUser: onAddUser) },
-                    isAuthorized: { authorized() && canManage() }, liveControls: { live(.profileAccount(accountID)) }
+                    isAuthorized: { authorized() && canManage() }, liveControls: {
+                        if let provider = appModel.accountsProviders.provider(forAccountID: accountID) as? GuangyaProvider {
+                            SettingsSectionGroup {
+                                GuangyaBrowseFilesLink(appModel: appModel, provider: provider)
+                                    .settingsActionRow()
+                            }
+                        }
+                        live(.profileAccount(accountID))
+                    }
                 ).environment(appModel.profiles))
             })
     }

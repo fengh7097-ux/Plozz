@@ -40,6 +40,81 @@ final class TMDbBYOKTests: XCTestCase {
         XCTAssertEqual(builtIn.withUserToken("   ").tmdb, builtIn.tmdb)
     }
 
+    func testOptInBundleUsesItsDirectTokenBeforeProxyAndUserToken() throws {
+        let bundle = try temporaryBundle([
+            "TMDBPreferBundledCredential": true,
+            "TMDBBearerToken": "  test-bundled-token  ",
+            "TMDBProxyBaseURL": "https://proxy.example"
+        ])
+        let config = MetadataProviderConfig.resolved(bundle: bundle)
+        XCTAssertEqual(config.tmdb, .directToken("test-bundled-token"))
+        XCTAssertEqual(config.withUserToken("test-user-token").tmdb, .directToken("test-bundled-token"))
+    }
+
+    func testOrdinaryBundlePreservesProxyThenUserTokenPriority() throws {
+        let flags: [Any?] = [nil, false, "true", 1]
+        for flag in flags {
+            var info: [String: Any] = [
+                "TMDBBearerToken": "test-bundled-token",
+                "TMDBProxyBaseURL": "https://proxy.example"
+            ]
+            info["TMDBPreferBundledCredential"] = flag
+            let config = MetadataProviderConfig.resolved(bundle: try temporaryBundle(info))
+            XCTAssertEqual(config.tmdb, .proxy(baseURL: URL(string: "https://proxy.example")!))
+            XCTAssertEqual(config.withUserToken("test-user-token").tmdb, .userToken("test-user-token"))
+        }
+    }
+
+    func testOptInBundleWithoutConfiguredTokenStillAllowsUserToken() throws {
+        for token in [nil, "  ", "$(TMDB_BEARER_TOKEN)"] {
+            var info: [String: Any] = ["TMDBPreferBundledCredential": true]
+            info["TMDBBearerToken"] = token
+            let config = MetadataProviderConfig.resolved(bundle: try temporaryBundle(info))
+            XCTAssertEqual(config.tmdb, .disabled)
+            XCTAssertEqual(config.withUserToken("test-user-token").tmdb, .userToken("test-user-token"))
+        }
+    }
+
+    func testAvailabilityUsesTheSelectedCredentialAndCachesEachCredentialSeparately() async {
+        let bundled = Date(timeIntervalSince1970: 10)
+        let firstUser = Date(timeIntervalSince1970: 20)
+        let secondUser = Date(timeIntervalSince1970: 30)
+        let resolver = ExternalTitleMetadataResolver(
+            pipeline: MetadataEnrichmentPipeline(providers: []), tmdbAccess: .directToken("test-bundled"),
+            fetchAvailability: { access, _, region in
+                let date: Date
+                switch access {
+                case .directToken("test-bundled"): date = bundled
+                case .userToken("test-first"): date = firstUser
+                case .userToken("test-second"): date = secondUser
+                default: return .init(regionCode: region, releaseDatesAvailable: false)
+                }
+                return .init(regionCode: region, releaseEvents: [.init(kind: .digital, date: date, regionCode: region)])
+            }
+        )
+        let movie = MediaItem(id: "test-film", title: "Fixture Film", kind: .movie, providerIDs: ["Tmdb": "42"])
+        let defaultResult = await resolver.availability(for: movie, regionCode: "US")
+        let firstResult = await resolver.availability(for: movie, regionCode: "US", tmdbAccess: .userToken("test-first"))
+        let secondResult = await resolver.availability(for: movie, regionCode: "US", tmdbAccess: .userToken("test-second"))
+        let restoredDefault = await resolver.availability(for: movie, regionCode: "US")
+        XCTAssertEqual(defaultResult.releaseEvents.map(\.date), [bundled])
+        XCTAssertEqual(firstResult.releaseEvents.map(\.date), [firstUser])
+        XCTAssertEqual(secondResult.releaseEvents.map(\.date), [secondUser])
+        XCTAssertEqual(restoredDefault.releaseEvents.map(\.date), [bundled])
+    }
+
+    private func temporaryBundle(_ info: [String: Any]) throws -> Bundle {
+        let identifier = "test.plozz.metadata.\(UUID().uuidString)"
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("\(identifier).bundle")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        addTeardownBlock { try FileManager.default.removeItem(at: root) }
+        var plist = info
+        plist["CFBundleIdentifier"] = identifier
+        let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+        try data.write(to: root.appendingPathComponent("Info.plist"))
+        return try XCTUnwrap(Bundle(url: root))
+    }
+
     func testProductionCredentialIDOnlyForTMDbUserToken() {
         let byok = MetadataProviderConfig(tmdb: .userToken("k"))
         XCTAssertNotNil(ProductionMetadataProviders.credentialID(for: .tmdb, providerConfig: byok))

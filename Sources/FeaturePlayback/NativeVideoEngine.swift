@@ -72,6 +72,14 @@ public final class NativeVideoEngine: VideoEngine {
     }
 
     public var diskReadAhead: EngineDiskReadAhead? { progressiveHTTPAsset?.diskReadAhead }
+    public var sourceDownloadByteCount: Int64? {
+        if let progressiveHTTPAsset { return progressiveHTTPAsset.sourceDownloadByteCount }
+        guard let item = player?.currentItem, let asset = item.asset as? AVURLAsset,
+              let scheme = asset.url.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              let events = item.accessLog()?.events else { return nil }
+        let bytes = events.map(\.numberOfBytesTransferred).filter { $0 >= 0 }
+        return bytes.isEmpty ? nil : bytes.reduce(0, +)
+    }
     public var usesSourceDiskReadAhead: Bool { diskReadAhead != nil }
     public var liveTelemetry: EngineLiveTelemetry? {
         diskReadAhead.map { EngineLiveTelemetry(sessionCache: $0.diagnosticCache) }
@@ -117,6 +125,7 @@ public final class NativeVideoEngine: VideoEngine {
         (any AuthenticatedHTTPResourceResolving)?
     @ObservationIgnored private let streamingPlaylistClient: (any HTTPClient)?
     @ObservationIgnored private let makeProgressiveHTTPAsset: NativeProgressivePlaybackAssetLoader?
+    @ObservationIgnored private let sourceCacheProfileID: String?
     @ObservationIgnored private var progressiveHTTPAssetTask: Task<NativeProgressivePlaybackAsset?, Never>?
     @ObservationIgnored private var progressiveHTTPAsset: NativeProgressivePlaybackAsset?
     @ObservationIgnored private let startsMuted: Bool
@@ -182,7 +191,8 @@ public final class NativeVideoEngine: VideoEngine {
         streamingPlaylistClient: (any HTTPClient)? = nil,
         startsMuted: Bool = false,
         activePictureAnalyzer: (any NativeVideoActivePictureAnalyzing)? = nil,
-        makeProgressiveHTTPAsset: NativeProgressivePlaybackAssetLoader? = nil
+        makeProgressiveHTTPAsset: NativeProgressivePlaybackAssetLoader? = nil,
+        sourceCacheProfileID: String? = nil
     ) {
         self.style = style
         self.authenticatedHTTPResolver = authenticatedHTTPResolver
@@ -190,6 +200,7 @@ public final class NativeVideoEngine: VideoEngine {
         self.startsMuted = startsMuted
         self.activePictureAnalyzer = activePictureAnalyzer
         self.makeProgressiveHTTPAsset = makeProgressiveHTTPAsset
+        self.sourceCacheProfileID = sourceCacheProfileID
         PlaybackInstrumentation.increment(.nativeEngine)
     }
 
@@ -351,7 +362,8 @@ public final class NativeVideoEngine: VideoEngine {
                     ?? request.sourceMetadata?.container,
                 mimeType: streamFormatHint?.mimeType
             )
-            let task = Task { await makeProgressiveHTTPAsset(source, hint) }
+            let retentionID = request.sourceDiskReadAheadRetentionID(profileID: sourceCacheProfileID)
+            let task = Task { await makeProgressiveHTTPAsset(source, hint, retentionID) }
             progressiveHTTPAssetTask = task
             let loadedAsset = await withTaskCancellationHandler {
                 await task.value

@@ -1,6 +1,10 @@
 import Foundation
 import os
 
+public extension Notification.Name {
+    static let tmdbUserKeyDidChange = Notification.Name("com.plozz.metadata.tmdbUserKeyDidChange")
+}
+
 /// Secure, household-global storage for the user's **bring-your-own-key** TMDB API
 /// token (Step 9).
 ///
@@ -40,6 +44,7 @@ public struct TMDBUserKeyStore: TMDBUserKeyStoring {
 
     private static func bumpMutationRevision() {
         mutationRevisionLock.withLock { $0 &+= 1 }
+        NotificationCenter.default.post(name: .tmdbUserKeyDidChange, object: nil)
     }
 
     private let secureStore: SecureStoring

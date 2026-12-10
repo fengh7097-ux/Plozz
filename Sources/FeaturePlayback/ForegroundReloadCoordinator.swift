@@ -89,9 +89,8 @@ final class ForegroundReloadCoordinator {
         return suspension.position
     }
 
-    /// Keeps the full-screen loading indicator visible while a suspended engine
-    /// rebuilds its media pipeline at the preserved position.
     private(set) var isRecovering = false
+    private(set) var showsHeldPicture = false
 
     init(host: ForegroundReloadCoordinatorHost) {
         self.host = host
@@ -189,27 +188,38 @@ final class ForegroundReloadCoordinator {
 
         // Background can interrupt initial bring-up. Wait for that load to settle,
         // then rebuild the pipeline that tvOS invalidated before returning active.
-        while host.reloadPhase == .loading,
+        while host.reloadPhase == .loading || isRecovering,
               pendingForegroundReloadGeneration == generation,
-              !host.reloadDidStop {
+              !host.reloadDidStop, !Task.isCancelled {
             try? await Task.sleep(nanoseconds: 100_000_000)
         }
 
         guard pendingForegroundReloadGeneration == generation,
               host.reloadPhase == .ready,
-              !host.reloadDidStop else { return }
+              !host.reloadDidStop, !Task.isCancelled else { return }
 
         pendingForegroundReloadGeneration = nil
         let recoveringEngine = host.reloadEngine
         let needsReload = recoveringEngine.needsBackgroundReload
-        guard needsReload || preservedPosition != nil else { return }
+        guard needsReload || preservedPosition != nil else {
+            if showsHeldPicture { recoveringEngine.clearForegroundRecoveryPicture() }
+            showsHeldPicture = false
+            return
+        }
         let recoveringEngineToken = host.reloadEngineToken
         let playbackIdentity = host.reloadPlaybackIdentity
+        if needsReload {
+            showsHeldPicture = recoveringEngine.showForegroundRecoveryPicture() || showsHeldPicture
+        }
         isRecovering = true
+        let heldPicture = showsHeldPicture
         defer {
-            if backgroundGeneration == generation {
-                isRecovering = false
+            if backgroundGeneration == generation || host.reloadEngineToken != recoveringEngineToken
+                || host.reloadPlaybackIdentity != playbackIdentity || host.reloadDidStop {
+                if heldPicture { recoveringEngine.clearForegroundRecoveryPicture() }
+                showsHeldPicture = false
             }
+            isRecovering = false
         }
 
         do {
@@ -221,9 +231,11 @@ final class ForegroundReloadCoordinator {
                 recoveringEngine.stop()
                 return
             }
-            recoveringEngine.setPlaybackSpeed(host.reloadPlaybackSpeed)
-            if host.reloadIsPlozzigenEngine {
-                host.reloadReapplyTrackSelections(to: recoveringEngine)
+            if needsReload {
+                recoveringEngine.setPlaybackSpeed(host.reloadPlaybackSpeed)
+                if host.reloadIsPlozzigenEngine {
+                    host.reloadReapplyTrackSelections(to: recoveringEngine)
+                }
             }
             if let position = preservedPosition {
                 try await host.reloadRestorePosition(position)
@@ -257,7 +269,7 @@ final class ForegroundReloadCoordinator {
             recoveringEngine.pause()
         }
         host.reloadReconcilePaused(!host.reloadIntendsPlayback)
-        host.reloadLoadTrackOptions()
+        if needsReload { host.reloadLoadTrackOptions() }
         HandoffDiagnostics.emit("foreground RESTORED position=\(String(format: "%.3f", recoveringEngine.currentTime)) paused=\(!host.reloadIntendsPlayback)")
         suspension = nil
     }

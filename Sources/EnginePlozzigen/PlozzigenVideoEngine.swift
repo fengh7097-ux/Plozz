@@ -188,6 +188,7 @@ public final class PlozzigenVideoEngine: VideoEngine, LiveChannelEngine {
         return bypassAudio.tracks.isEmpty ? engine.activeAudioTrackIndex : bypassAudio.selectedID
     }
     public var bufferedPosition: TimeInterval { engine.clock.bufferedPosition }
+    public var sourceDownloadByteCount: Int64? { engine.httpSourceBytesReceived }
     #if os(iOS)
     public var diskReadAhead: EngineDiskReadAhead? {
         guard usesSourceDiskReadAhead, status == .ready,
@@ -197,7 +198,8 @@ public final class PlozzigenVideoEngine: VideoEngine, LiveChannelEngine {
             residentBytes: status.residentBytes, effectiveBudgetBytes: status.effectiveBudgetBytes,
             aheadBytes: status.aheadBytes, activeRequests: status.activeRequests,
             timeRanges: sourceDiskTimeline?.timeRanges(coveredBy: contiguousBytes) ?? [],
-            receivedBytes: status.receivedBytes, isRecovering: status.isRecovering
+            receivedBytes: status.receivedBytes, isRecovering: status.isRecovering,
+            requestLimit: status.requestLimit, receivingRequests: status.receivingRequests
         )
     }
 
@@ -524,6 +526,7 @@ public final class PlozzigenVideoEngine: VideoEngine, LiveChannelEngine {
     private let engine: AEEngine
     private let networkFileResolver: (any MediaTransportNetworkFileResolving)?
     private let authenticatedHTTPResolver: (any AuthenticatedHTTPResourceResolving)?
+    private let sourceCacheProfileID: String?
     private let readAheadPreference: @MainActor () -> PlaybackReadAhead
     private let liveBufferPreference: @MainActor () -> LivePlaybackBuffer
     private let losslessAudioPreference: @MainActor () -> Bool
@@ -581,7 +584,8 @@ public final class PlozzigenVideoEngine: VideoEngine, LiveChannelEngine {
         liveBufferPreference: @escaping @MainActor () -> LivePlaybackBuffer = { .default },
         losslessAudioPreference: @escaping @MainActor () -> Bool = { LosslessAudioSettingsStore().load() },
         videoUpscalingPreference: @escaping @MainActor () -> VideoUpscaling = { .off },
-        playbackPreferences: PlaybackPreferencesStore? = nil
+        playbackPreferences: PlaybackPreferencesStore? = nil,
+        sourceCacheProfileID: String? = nil
     ) throws {
         self.engine = try AEEngine()
         // Plozz owns its audio session, and on an E-AC-3/Atmos bitstream-passthrough route the HDMI sink
@@ -591,6 +595,7 @@ public final class PlozzigenVideoEngine: VideoEngine, LiveChannelEngine {
         engine.deactivatesAudioSessionOnStop = true
         self.networkFileResolver = networkFileResolver
         self.authenticatedHTTPResolver = authenticatedHTTPResolver
+        self.sourceCacheProfileID = sourceCacheProfileID
         self.readAheadPreference = readAheadPreference
         self.liveBufferPreference = liveBufferPreference
         self.losslessAudioPreference = losslessAudioPreference
@@ -599,7 +604,19 @@ public final class PlozzigenVideoEngine: VideoEngine, LiveChannelEngine {
         #if canImport(UIKit)
         let surface = AetherPlayerView()
         engine.bind(view: surface)
+        #if os(iOS)
+        let container = UIView()
+        let recoveryPicture = AetherStillView(frame: container.bounds)
+        surface.frame = container.bounds
+        surface.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        recoveryPicture.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        container.addSubview(surface)
+        container.addSubview(recoveryPicture)
+        engine.bindForegroundRecoveryStill(recoveryPicture)
+        self.videoView = container
+        #else
         self.videoView = surface
+        #endif
         #endif
         installEngineLogMirror()
         observeEngine()
@@ -686,6 +703,9 @@ public final class PlozzigenVideoEngine: VideoEngine, LiveChannelEngine {
 
     private func load(request: PlaybackRequest, startPosition: TimeInterval, archiveHeaders: [String: String]?) async {
         guard let outputGeneration = await beginOutputLoad() else { return }
+        #if os(iOS)
+        engine.clearForegroundRecoveryPicture()
+        #endif
         #if PLOZZ_FRAME_ASS
         resetFrameArtwork()
         if !request.isManifestStream, !request.isTranscoding, request.burnedInSubtitleTrackID == nil,
@@ -954,6 +974,9 @@ public final class PlozzigenVideoEngine: VideoEngine, LiveChannelEngine {
                 if archiveHeaders == nil, request.permitsSourceDiskReadAhead(at: url) {
                     usesSourceDiskReadAhead = true
                     options.sourceDiskReadAheadBytes = DiskReadAheadLimit.load().byteCount
+                    options.sourceDiskReadAheadRetentionID = request.sourceDiskReadAheadRetentionID(
+                        profileID: sourceCacheProfileID
+                    )
                     // Loopback AVPlayer still needs a working set of its remuxed segments.
                     // Independent forward filling is done on the original source bytes.
                     options.forwardBufferSegments = 4
@@ -1755,6 +1778,11 @@ public final class PlozzigenVideoEngine: VideoEngine, LiveChannelEngine {
             loadedDisplaySuppression = policy.suppressesDisplayMatching
         }
     }
+
+    #if os(iOS)
+    public func showForegroundRecoveryPicture() -> Bool { engine.showForegroundRecoveryPicture() }
+    public func clearForegroundRecoveryPicture() { engine.clearForegroundRecoveryPicture() }
+    #endif
 
     private func reloadSession(
         outputPolicy: LiveChannelOutputPolicy, videoUpscaling: PlaybackVideoUpscaling? = nil
@@ -3247,14 +3275,16 @@ public enum PlozzigenVideoEngineFactory {
     public static func makeEngine(
         networkFileResolver: any MediaTransportNetworkFileResolving,
         authenticatedHTTPResolver: any AuthenticatedHTTPResourceResolving,
-        playbackPreferences: PlaybackPreferencesStore
+        playbackPreferences: PlaybackPreferencesStore,
+        sourceCacheProfileID: String? = nil
     ) -> (any VideoEngine)? {
         try? PlozzigenVideoEngine(
             networkFileResolver: networkFileResolver,
             authenticatedHTTPResolver: authenticatedHTTPResolver,
             readAheadPreference: { PlaybackReadAheadStore().load() },
             liveBufferPreference: { LivePlaybackBufferStore().load() },
-            playbackPreferences: playbackPreferences
+            playbackPreferences: playbackPreferences,
+            sourceCacheProfileID: sourceCacheProfileID
         )
     }
 }

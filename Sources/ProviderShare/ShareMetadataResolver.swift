@@ -7,6 +7,8 @@ struct ShareEnrichRequest: Sendable, Equatable {
     var itemID: String
     var title: String  // l10n:content — media title used for external enrichment lookup
     var year: Int?
+    /// Year declared on a series folder, independent of individual releases.
+    var seriesPremiereYear: Int? = nil
     var isMovie: Bool
     var isAnime: Bool
     /// On-disk episode fingerprints (season/episode/title), used to disambiguate a
@@ -293,7 +295,7 @@ struct PipelineShareResolver: ShareMetadataResolving {
         let query = MetadataQuery(item).offering(
             episodeHints: request.isMovie ? [] : request.episodeHints,
             titleAlternates: request.titleAlternates
-        )
+        ).matchingLocalFiles(seriesPremiereYear: request.seriesPremiereYear)
 
         let enrichment = await pipeline.enrich(
             query,

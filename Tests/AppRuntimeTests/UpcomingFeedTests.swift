@@ -1,6 +1,7 @@
 import CoreModels
 import FeatureHomeCore
 import Foundation
+import MetadataKit
 import ProviderJellyfin
 @testable import TestSupportNetworking
 import XCTest
@@ -18,6 +19,24 @@ final class UpcomingFeedTests: XCTestCase {
             seasonNumber: 2, episodeNumber: 1, airDate: day,
             datePrecision: .dateOnly, source: .tvmaze, refreshedAt: day
         )
+    }
+
+    func testMovieReleaseSnapshotIsIsolatedByEffectiveCredential() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let cache = UpcomingFeedCache(directory: directory)
+        let first = UpcomingFeedLoader.MovieMetadata(access: .userToken("test-first"))
+        let second = UpcomingFeedLoader.MovieMetadata(access: .userToken("test-second"))
+        let bundled = UpcomingFeedLoader.MovieMetadata(access: .directToken("test-first"))
+        let now = Self.day
+
+        await cache.save(releases: [], failedSourceCount: 0, scope: first.scopeKey("test-feed"), namespace: nil, savedAt: now)
+        let own = await cache.load(scope: first.scopeKey("test-feed"), namespace: nil, now: now)
+        let other = await cache.load(scope: second.scopeKey("test-feed"), namespace: nil, now: now)
+        let builtIn = await cache.load(scope: bundled.scopeKey("test-feed"), namespace: nil, now: now)
+        XCTAssertNotNil(own)
+        XCTAssertNil(other)
+        XCTAssertNil(builtIn)
     }
 
     func testVideoSourcesIncludeCaughtUpShowsBeyondFirstPageButNotUnwatchedLibrary() async throws {

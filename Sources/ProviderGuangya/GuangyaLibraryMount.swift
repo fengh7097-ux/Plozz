@@ -2,7 +2,7 @@ import CoreModels
 import CryptoKit
 import Foundation
 
-/// One catalog root per connected cloud account. The original account and its
+/// An explicitly selected catalog root on a connected cloud account. The original account and its
 /// rotating credentials remain independent of this device-local selection.
 public struct GuangyaLibraryMount: Codable, Equatable, Sendable {
     public enum Content: String, Codable, Equatable, Sendable {
@@ -38,16 +38,41 @@ public struct GuangyaLibraryMount: Codable, Equatable, Sendable {
         MediaShareLibraryConfiguration(name: title, contentType: content == .movies ? .movies : .tvShows)
     }
 
-    public static func load(accountID: String) -> Self? {
-        guard let data = UserDefaults.standard.data(forKey: key(accountID)) else { return nil }
-        return try? JSONDecoder().decode(Self.self, from: data)
+    private static let lock = NSLock()
+
+    public static func loadAll(accountID: String) -> [Self] {
+        lock.withLock { read(accountID) }
     }
 
-    public static func save(_ mount: Self?, accountID: String) throws {
-        if let mount {
-            UserDefaults.standard.set(try JSONEncoder().encode(mount), forKey: key(accountID))
-        } else {
+    private static func read(_ accountID: String) -> [Self] {
+        guard let data = UserDefaults.standard.data(forKey: key(accountID)) else { return [] }
+        let decoder = JSONDecoder()
+        if let mounts = try? decoder.decode([Self].self, from: data) { return mounts }
+        // Previous releases persisted a single, explicitly selected folder.
+        return (try? decoder.decode(Self.self, from: data)).map { [$0] } ?? []
+    }
+
+    /// Reclassifying a folder replaces its index. Other selected folders keep theirs.
+    @discardableResult
+    static func upsert(_ mount: Self, accountID: String) throws -> Self? {
+        try lock.withLock {
+            var mounts = read(accountID)
+            let previous = mounts.first { $0.folderID == mount.folderID }
+            if let index = mounts.firstIndex(where: { $0.folderID == mount.folderID }) {
+                mounts[index] = mount
+            } else {
+                mounts.append(mount)
+            }
+            UserDefaults.standard.set(try JSONEncoder().encode(mounts), forKey: key(accountID))
+            return previous
+        }
+    }
+
+    public static func removeAll(accountID: String) -> [Self] {
+        lock.withLock {
+            let previous = read(accountID)
             UserDefaults.standard.removeObject(forKey: key(accountID))
+            return previous
         }
     }
 

@@ -70,7 +70,8 @@ actor ShareEnricher {
     /// v18: cast. A share's detail page had no cast at all — the record had no
     /// field for it, so no provider was ever asked — while a Jellyfin/Plex copy of
     /// the same show showed a full one.
-    static let version = 18
+    /// v19: seed verified series-folder years and reject unrelated TMDB matches.
+    static let version = 19
 
     private let store: ShareCatalogStore
     private let resolver: ShareMetadataResolving
@@ -348,12 +349,14 @@ actor ShareEnricher {
         var hints: [SeriesEpisodeHint] = []
         var alternates: [String] = []
         var knownTVDBID: String?
+        var seriesPremiereYear: Int?
         if !pending.isMovie, let key = ShareCatalogID.seriesKey(forSeriesID: pending.itemID) {
             hints = await store.episodeTitleHints(seriesKey: key).map {
                 SeriesEpisodeHint(season: $0.season, episode: $0.episode, title: $0.title)
             }
             alternates = await store.seriesSearchTitleAlternates(seriesKey: key, storedTitle: pending.title)
             knownTVDBID = await store.seriesEmbeddedTVDBID(seriesKey: key)
+            seriesPremiereYear = await store.seriesFolderPremiereYear(seriesKey: key, storedTitle: pending.title)
         }
         // Already-persisted local (NFO/filename) ids let a provider that supports
         // exact-id resolution skip fuzzy title search (see
@@ -362,7 +365,7 @@ actor ShareEnricher {
         let knownProviderIDs = await store.localProviderIDs(forItemID: pending.itemID)
         let configuredAnime = await store.libraryAnimeContext()
         return ShareEnrichRequest(
-            itemID: pending.itemID, title: pending.title, year: pending.year,
+            itemID: pending.itemID, title: pending.title, year: pending.year, seriesPremiereYear: seriesPremiereYear,
             isMovie: pending.isMovie,
             isAnime: pending.isAnime || configuredAnime,
             episodeHints: hints,

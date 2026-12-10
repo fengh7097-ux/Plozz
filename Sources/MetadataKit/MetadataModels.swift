@@ -59,7 +59,8 @@ public struct MetadataQuery: Sendable, Hashable {
     /// (providers resolve show-level art, never an episode name).
     public let title: String  // l10n:content — media title used as an external-provider lookup key
     public let alternateTitle: String?
-    public let year: Int?
+    public private(set) var year: Int?
+    package var requiresExactTMDbMatch = false
     public let seasonNumber: Int?
     public let episodeNumber: Int?
     public let animeIDs: AnimeIDs
@@ -118,6 +119,7 @@ public struct MetadataQuery: Sendable, Hashable {
             && lhs.alternateTitle == rhs.alternateTitle && lhs.year == rhs.year
             && lhs.seasonNumber == rhs.seasonNumber && lhs.episodeNumber == rhs.episodeNumber
             && lhs.animeIDs == rhs.animeIDs && lhs.providerIDs == rhs.providerIDs
+            && lhs.requiresExactTMDbMatch == rhs.requiresExactTMDbMatch
     }
 
     public func hash(into hasher: inout Hasher) {
@@ -133,6 +135,7 @@ public struct MetadataQuery: Sendable, Hashable {
         hasher.combine(episodeNumber)
         hasher.combine(animeIDs)
         hasher.combine(providerIDs)
+        hasher.combine(requiresExactTMDbMatch)
     }
 
     /// The same query asked about the **show** rather than one of its episodes.
@@ -154,7 +157,7 @@ public struct MetadataQuery: Sendable, Hashable {
         for (series, base) in Self.seriesIDPromotions {
             if let value = ids.providerID(series) { ids[base.canonicalKey] = value }
         }
-        return Self(
+        var scoped = Self(
             contentType: contentType,
             kind: .series,
             title: title,
@@ -170,6 +173,8 @@ public struct MetadataQuery: Sendable, Hashable {
             metadataLanguage: metadataLanguage,
             scheduleStartDate: scheduleStartDate
         )
+        scoped.requiresExactTMDbMatch = requiresExactTMDbMatch
+        return scoped
     }
 
     /// Series-scoped id namespaces and the show-level namespace each supplies.
@@ -206,7 +211,7 @@ public struct MetadataQuery: Sendable, Hashable {
         episodeHints: [SeriesEpisodeHint] = [],
         titleAlternates: [String] = []
     ) -> Self {
-        Self(
+        var offered = Self(
             contentType: contentType,
             kind: kind,
             title: title,
@@ -222,6 +227,22 @@ public struct MetadataQuery: Sendable, Hashable {
             metadataLanguage: metadataLanguage,
             scheduleStartDate: scheduleStartDate
         )
+        offered.requiresExactTMDbMatch = requiresExactTMDbMatch
+        return offered
+    }
+
+    /// Only the raw file catalog has independently identified a show's folder year.
+    package func matchingLocalFiles(seriesPremiereYear: Int?) -> Self {
+        var copy = self
+        if kind == .series { copy.year = seriesPremiereYear }
+        copy.requiresExactTMDbMatch = true
+        return copy
+    }
+
+    var localFileMatchingCacheKey: String? {
+        guard requiresExactTMDbMatch else { return nil }
+        let title = title.lowercased()
+        return "local-file-tmdb-v1:\(artworkLocale)|\(title.utf8.count):\(title)|\(year.map(String.init) ?? "")"
     }
 
     /// Normalizes a ``MediaItem`` into a query: classifies its content type and
@@ -274,6 +295,7 @@ public struct MetadataQuery: Sendable, Hashable {
     /// falling back to a normalized title (+year, +SxE for thumbnails).
     public func cacheKey(for kind: ArtworkKind) -> String {
         var parts: [String] = [contentType.rawValue, kind.rawValue]
+        if let localFileMatchingCacheKey { parts.append(localFileMatchingCacheKey) }
         if let anilist = animeIDs.anilist { parts.append("anilist:\(anilist)") }
         else if let mal = animeIDs.mal { parts.append("mal:\(mal)") }
         else if let tmdb = providerIDs.providerID(.tmdb) ?? providerIDs.providerID(.seriesTmdb) { parts.append("tmdb:\(tmdb)") }

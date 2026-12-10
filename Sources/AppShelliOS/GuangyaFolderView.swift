@@ -1,8 +1,27 @@
 #if os(iOS)
 import CoreModels
 import CoreUI
+import FeatureHomeCore
 import ProviderGuangya
 import SwiftUI
+
+struct GuangyaBrowseFilesLink: View {
+    let appModel: PlozziOSAppModel
+    let provider: GuangyaProvider
+
+    var body: some View {
+        let root = provider.fileBrowserLibrary
+        SettingsPageLink {
+            GuangyaFolderView(
+                appModel: appModel, provider: provider,
+                route: PlozziOSLibraryRoute(library: root, accountID: root.sourceAccountID), title: root.title
+            )
+            .plozziOSLibraryDestination(appModel: appModel)
+        } label: {
+            Label("Browse Files", systemImage: "folder")
+        }
+    }
+}
 
 struct GuangyaFolderView: View {
     let appModel: PlozziOSAppModel
@@ -20,10 +39,9 @@ struct GuangyaFolderView: View {
     @State private var changingLibrary = false
     @State private var libraryError: String?
 
-    private var mountedLibrary: MediaLibrary? {
+    private var mounts: [GuangyaLibraryMount] {
         _ = appModel.guangyaLibraryMountRevision
-        guard let accountID = provider.rootLibrary.sourceAccountID else { return nil }
-        return provider.libraryMount?.library(accountID: accountID)
+        return provider.libraryMounts
     }
 
     private var sourceIsCurrent: Bool {
@@ -36,7 +54,8 @@ struct GuangyaFolderView: View {
         ScrollView {
             if sourceIsCurrent {
                 SettingsSectionGroup("Libraries") {
-                    if let mountedLibrary {
+                    ForEach(mounts, id: \.folderID) { mount in
+                        let mountedLibrary = mount.library(accountID: route.accountID ?? provider.rootLibrary.sourceAccountID ?? "")
                         NavigationLink(value: PlozziOSLibraryRoute(
                             library: mountedLibrary, accountID: mountedLibrary.sourceAccountID
                         )) {
@@ -47,7 +66,7 @@ struct GuangyaFolderView: View {
                             ShareScanProgressBanner(status: appModel.shareScanStatus, shareID: statusID)
                         }
                         Button {
-                            updateLibrary { try await appModel.rescanGuangyaLibrary(provider: provider) }
+                            updateLibrary { try await appModel.rescanGuangyaLibrary(mount, provider: provider) }
                         } label: {
                             Label("Scan Now", systemImage: "arrow.clockwise")
                         }
@@ -77,7 +96,7 @@ struct GuangyaFolderView: View {
                         } else {
                             Button {
                                 guard sourceIsCurrent else { return }
-                                playback = PlozziOSPlaybackRequest(resolvedLinkItem: item)
+                                playback = PlozziOSPlaybackRequest(resolvedLinkItem: item, usesRecentSourcePosition: true)
                             } label: {
                                 Label { Text(verbatim: item.title) } icon: { Image(systemName: "play.rectangle") }
                             }
@@ -166,6 +185,23 @@ struct GuangyaFolderView: View {
             guard !Task.isCancelled, sourceIsCurrent, self.page == page else { return }
             errorText = error.localizedDescription
             isLoading = false
+        }
+    }
+}
+/// Keep per-file scan progress out of the Home view's observation scope.
+struct GuangyaCatalogHomeRefresh: View {
+    let catalogKeys: Set<String>
+    let status: ShareScanStatusModel
+    let viewModel: HomeViewModel
+    let isVisible: Bool
+    @State private var deliveredChange: Date?
+
+    var body: some View {
+        let change = isVisible ? catalogKeys.compactMap { status.state(forShareID: $0)?.lastChangeAt }.max() : nil
+        Color.clear.frame(width: 0, height: 0).task(id: change) {
+            guard let change, deliveredChange != change else { return }
+            await viewModel.load(showLoadingState: false)
+            if !Task.isCancelled { deliveredChange = change }
         }
     }
 }

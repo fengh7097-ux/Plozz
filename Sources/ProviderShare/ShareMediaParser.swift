@@ -921,6 +921,23 @@ enum ShareMediaParser {
         return (kept.joined(separator: " ").trimmingCharacters(in: .whitespaces), year)
     }
 
+    /// `Show (1999)` can identify a premiere. A numbered season, a special, or a
+    /// date parsed from an episode filename does not identify the series' year.
+    static func declaredSeriesFolderYear(_ path: String, title: String) -> Int? {
+        guard let folder = path.split(separator: "/").last else { return nil }
+        let name = String(folder)
+            .replacingOccurrences(of: #"\s*(?:\[[^\]]*\]|\{[^}]*\})"#, with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespaces)
+        guard name.hasSuffix(")"), let open = name.lastIndex(of: "(") else { return nil }
+        let folderTitle = name[..<open].trimmingCharacters(in: .whitespaces)
+        let year = String(name[name.index(after: open)..<name.index(before: name.endIndex)])
+        guard isYearToken(year), !folderTitle.isEmpty, !isSeasonFolder(folderTitle),
+              folderTitle.range(of: #"(?i)\b(?:s\d{1,3}|(?:season|staffel|series)\s*\d{1,3}|specials?)$"#,
+                                options: .regularExpression) == nil,
+              MediaItemIdentity.normalizedTitle(folderTitle) == MediaItemIdentity.normalizedTitle(title) else { return nil }
+        return Int(year)
+    }
+
     /// Convenience: just the normalized title.
     static func normalizeSeriesTitle(_ raw: String) -> String {
         normalizeSeriesTitleAndYear(raw).title

@@ -357,6 +357,9 @@ struct PlaybackDiagnosticsOverlay: View {
                 if let activeRequests = cache.sourceActiveRequests {
                     row(Text(verbatim: "并发读取"), Text(verbatim: activeRequests.formatted(.number.locale(locale))))
                 }
+                if let receiving = cache.sourceReceivingRequests, let limit = cache.sourceRequestLimit {
+                    row(Text(verbatim: "近期收包 / 上限"), Text(verbatim: "\(receiving) / \(limit)"))
+                }
                 if let receivedBytes = cache.sourceReceivedBytes {
                     row(LocalizedStringResource("累计下载", comment: "Playback diagnostics: cumulative bytes downloaded for the source disk cache."),
                         receivedBytes.formatted(format))

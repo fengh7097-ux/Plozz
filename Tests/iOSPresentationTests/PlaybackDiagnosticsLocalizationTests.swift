@@ -275,6 +275,25 @@ final class PlaybackDiagnosticsLocalizationTests: XCTestCase {
         }
     }
 
+    func testSourceDiskDiagnosticsShowOccupancyAheadAndTotalReceived() throws {
+        var diagnostics = fixture(mode: .plozzigen)
+        diagnostics.sessionCache = EngineDiskReadAhead(
+            residentBytes: 279_000_000, effectiveBudgetBytes: 1_000_000_000,
+            aheadBytes: 193_000_000, activeRequests: 3, receivedBytes: 8_700_000_000, isRecovering: true
+        ).diagnosticCache
+        XCTAssertEqual(diagnostics.sessionCache?.sourceIsRecovering, true)
+
+        let overlay = PlaybackDiagnosticsOverlay(diagnostics: diagnostics, presentation: .mobile)
+        let text = try renderedText(
+            overlay.mobileContent(width: 844).frame(width: 844)
+                .fixedSize(horizontal: false, vertical: true),
+            locale: "en_US"
+        )
+        for token in ["279 MB", "1 GB", "193 MB", "8.7 GB"] {
+            XCTAssertTrue(normalized(text).contains(normalized(token)), "Missing \(token): \(text)")
+        }
+    }
+
     private func scrollView(in view: UIView) -> UIScrollView? {
         if let scroll = view as? UIScrollView { return scroll }
         return view.subviews.lazy.compactMap { self.scrollView(in: $0) }.first

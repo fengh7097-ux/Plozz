@@ -1140,9 +1140,11 @@ On iOS, Disk Read Ahead sets the temporary capacity for original bytes from
 seekable HTTP files. The primary engine and the progressive AVPlayer reader
 use the same capacity. The range transfers run independently of demuxing and
 continue while the player is paused in the foreground. The controls show the
-disk's actual byte count and mark intervals when a container index connects
-committed byte ranges to playback time. A player or local remuxer still needs
-its normal delivery queues. Origins need consistent byte ranges and a strong
+continuous bytes ahead of the reader and mark the corresponding interval when
+the container has a usable time index. As playback advances, consumed ranges
+can be reclaimed to extend the window. Retrying a failed transfer keeps the
+committed ranges readable. Diagnostics show disk occupancy and cumulative
+bytes received separately. Origins need consistent byte ranges and a strong
 representation validator for parallel disk read-ahead.
 
 On tvOS, Playback's device-local Video Buffer controls Plozzigen's segment or

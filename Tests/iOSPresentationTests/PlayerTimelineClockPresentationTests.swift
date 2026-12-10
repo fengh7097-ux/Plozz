@@ -124,6 +124,29 @@ final class PlayerTimelineClockPresentationTests: XCTestCase {
         }
     }
 
+    func testDiskReadoutDependsOnContiguousBytesAndRecovery() throws {
+        let model = PlayerControlsModel()
+        model.duration = 1_200
+        model.currentSeconds = 120
+        model.usesSourceDiskReadAhead = true
+
+        func readout(resident: Int64, ahead: Int64, recovering: Bool = false) throws -> [UInt8] {
+            model.diskReadAhead = .init(
+                residentBytes: resident, effectiveBudgetBytes: 1_000_000_000,
+                aheadBytes: ahead, activeRequests: 1, isRecovering: recovering
+            )
+            return try pixels(of: render(model, width: 398, scrubbing: false, locale: "en_US", displayedSeconds: 120))
+        }
+
+        let initial = try readout(resident: 279_000_000, ahead: 200_000_000)
+        XCTAssertTrue(try readout(resident: 479_000_000, ahead: 200_000_000) == initial,
+                      "Retained history alone must not change the readout.")
+        XCTAssertTrue(try readout(resident: 279_000_000, ahead: 100_000_000) != initial,
+                      "The readout must reflect the number of continuous bytes ahead.")
+        XCTAssertTrue(try readout(resident: 279_000_000, ahead: 200_000_000, recovering: true) != initial,
+                      "Recovery must be visible even if the amount ahead has not changed.")
+    }
+
     private func render(
         _ model: PlayerControlsModel, width: Int, scrubbing: Bool, locale: String,
         displayedSeconds: TimeInterval? = nil

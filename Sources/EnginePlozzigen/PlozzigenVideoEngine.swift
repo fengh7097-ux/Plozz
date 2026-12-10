@@ -192,10 +192,12 @@ public final class PlozzigenVideoEngine: VideoEngine, LiveChannelEngine {
     public var diskReadAhead: EngineDiskReadAhead? {
         guard usesSourceDiskReadAhead, status == .ready,
               let status = engine.sourceDiskReadAheadStatus else { return nil }
+        let contiguousBytes = status.contiguousByteRange.map { [$0] } ?? []
         return EngineDiskReadAhead(
             residentBytes: status.residentBytes, effectiveBudgetBytes: status.effectiveBudgetBytes,
             aheadBytes: status.aheadBytes, activeRequests: status.activeRequests,
-            timeRanges: sourceDiskTimeline?.timeRanges(coveredBy: status.cachedByteRanges) ?? []
+            timeRanges: sourceDiskTimeline?.timeRanges(coveredBy: contiguousBytes) ?? [],
+            receivedBytes: status.receivedBytes, isRecovering: status.isRecovering
         )
     }
 
@@ -2689,7 +2691,8 @@ public final class PlozzigenVideoEngine: VideoEngine, LiveChannelEngine {
         #if os(iOS)
         if let disk = diskReadAhead {
             HandoffDiagnostics.emit(line + " diskAheadBytes=\(disk.aheadBytes) diskResidentBytes=\(disk.residentBytes)"
-                + " diskBudgetBytes=\(disk.effectiveBudgetBytes) diskActiveRequests=\(disk.activeRequests)")
+                + " diskBudgetBytes=\(disk.effectiveBudgetBytes) diskActiveRequests=\(disk.activeRequests)"
+                + " diskReceivedBytes=\(disk.receivedBytes.map(String.init) ?? "unknown") diskRecovering=\(disk.isRecovering)")
             return
         }
         #endif

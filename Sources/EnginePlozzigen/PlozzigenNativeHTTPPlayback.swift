@@ -18,7 +18,8 @@ public enum PlozzigenNativeHTTPPlayback {
                 // AVFoundation has no source-byte to presentation-time mapping for this asset.
                 return EngineDiskReadAhead(
                     residentBytes: status.residentBytes, effectiveBudgetBytes: status.effectiveBudgetBytes,
-                    aheadBytes: status.aheadBytes, activeRequests: status.activeRequests
+                    aheadBytes: status.aheadBytes, activeRequests: status.activeRequests,
+                    receivedBytes: status.receivedBytes, isRecovering: status.isRecovering
                 )
             },
             close: { loader.close() }

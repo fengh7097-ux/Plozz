@@ -1003,7 +1003,7 @@ struct PlozziOSPlayerTimeline: View {
                 .accessibilityIdentifier("player-timeline-scrubber")
                 .overlay(alignment: .topTrailing) {
                     if !isScrubbing, let diskReadAhead {
-                        diskUsage(diskReadAhead)
+                        diskReadAheadLabel(diskReadAhead)
                     }
                 }
                 timeButton(
@@ -1018,14 +1018,18 @@ struct PlozziOSPlayerTimeline: View {
         }
     }
 
-    private func diskUsage(_ snapshot: EngineDiskReadAhead) -> some View {
+    private func diskReadAheadLabel(_ snapshot: EngineDiskReadAhead) -> some View {
         let format = ByteCountFormatStyle(style: .decimal, spellsOutZero: false).locale(locale)
-        let resident = snapshot.residentBytes.formatted(format)
+        let ahead = snapshot.aheadBytes.formatted(format)
         let budget = snapshot.effectiveBudgetBytes.formatted(format)
-        let usage = Text("\(resident) / \(budget)")
+        let readout = snapshot.isRecovering
+            ? Text("补读中 · 前方 \(ahead) / 上限 \(budget)",
+                   comment: "Player timeline: a missing range is being fetched, followed by continuous bytes cached ahead and the disk cache limit.")
+            : Text("前方 \(ahead) / 上限 \(budget)",
+                   comment: "Player timeline: continuous bytes cached ahead of the reader, followed by the disk cache limit.")
         return HStack(spacing: 4) {
             Image(systemName: "internaldrive")
-            usage.monospacedDigit()
+            readout.monospacedDigit()
         }
         .font(.caption2)
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
@@ -1035,7 +1039,7 @@ struct PlozziOSPlayerTimeline: View {
         .allowsHitTesting(false)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(DiskReadAheadLimit.settingsTitle))
-        .accessibilityValue(usage)
+        .accessibilityValue(readout)
         .accessibilityIdentifier("player-timeline-disk-read-ahead")
     }
 

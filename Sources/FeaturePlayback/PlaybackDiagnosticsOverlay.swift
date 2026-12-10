@@ -357,6 +357,16 @@ struct PlaybackDiagnosticsOverlay: View {
                 if let activeRequests = cache.sourceActiveRequests {
                     row(Text(verbatim: "并发读取"), Text(verbatim: activeRequests.formatted(.number.locale(locale))))
                 }
+                if let receivedBytes = cache.sourceReceivedBytes {
+                    row(LocalizedStringResource("累计下载", comment: "Playback diagnostics: cumulative bytes downloaded for the source disk cache."),
+                        receivedBytes.formatted(format))
+                }
+                if let recovering = cache.sourceIsRecovering {
+                    row(LocalizedStringResource("补读状态", comment: "Playback diagnostics: whether the source disk cache is filling a gap requested by the main reader."),
+                        recovering
+                            ? Text("补读中", comment: "The source disk cache is filling a gap requested by the main reader.")
+                            : Text("未在补读", comment: "The source disk cache is not filling a gap requested by the main reader."))
+                }
                 if let target = cache.targetSeconds, target.isFinite, target > 0 {
                     row(LocalizedStringResource("Read-ahead target", comment: "Requested buffer duration, not the amount already buffered."),
                         Duration.seconds(target).formatted(

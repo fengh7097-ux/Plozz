@@ -19,26 +19,33 @@ public enum VideoEngineStatus: Equatable, Sendable {
 public struct EngineDiskReadAhead: Equatable, Sendable {
     public let residentBytes: Int64
     public let effectiveBudgetBytes: Int64
+    /// Contiguous cached bytes from the main reader to the first gap.
     public let aheadBytes: Int64
     public let activeRequests: Int
     /// Playback seconds for cached spans whose time mapping the engine can establish.
     public let timeRanges: [ClosedRange<Double>]
+    /// Cumulative source bytes received during this cache session.
+    public let receivedBytes: Int64?
+    public let isRecovering: Bool
 
     public init(
         residentBytes: Int64, effectiveBudgetBytes: Int64, aheadBytes: Int64, activeRequests: Int,
-        timeRanges: [ClosedRange<Double>] = []
+        timeRanges: [ClosedRange<Double>] = [], receivedBytes: Int64? = nil, isRecovering: Bool = false
     ) {
         self.residentBytes = residentBytes
         self.effectiveBudgetBytes = effectiveBudgetBytes
         self.aheadBytes = aheadBytes
         self.activeRequests = activeRequests
         self.timeRanges = timeRanges
+        self.receivedBytes = receivedBytes
+        self.isRecovering = isRecovering
     }
 
     public var diagnosticCache: EngineSessionCache {
         EngineSessionCache(
             residentBytes: residentBytes, effectiveBudgetBytes: effectiveBudgetBytes,
-            sourceAheadBytes: aheadBytes, sourceActiveRequests: activeRequests
+            sourceAheadBytes: aheadBytes, sourceActiveRequests: activeRequests,
+            sourceReceivedBytes: receivedBytes, sourceIsRecovering: isRecovering
         )
     }
 }

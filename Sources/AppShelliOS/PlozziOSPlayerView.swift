@@ -644,7 +644,7 @@ struct PlozziOSPlayerView: View {
             },
             readLocalSourcePosition: { [weak model] request in
                 guard let model, model.isCurrentPlaybackSession(session),
-                      let recent = model.recentCloudPlayback,
+                      let recent = model.guangyaSource.recentPlayback,
                       recent.sourceID == request.sourceDiskReadAheadRetentionID(profileID: session.profileID)
                 else { return nil }
                 return recent.position
@@ -654,9 +654,9 @@ struct PlozziOSPlayerView: View {
                       let sourceID = request.sourceDiskReadAheadRetentionID(profileID: session.profileID)
                 else { return }
                 if let position {
-                    model.recentCloudPlayback = (sourceID, position)
-                } else if model.recentCloudPlayback?.sourceID == sourceID {
-                    model.recentCloudPlayback = nil
+                    model.guangyaSource.recentPlayback = (sourceID, position)
+                } else if model.guangyaSource.recentPlayback?.sourceID == sourceID {
+                    model.guangyaSource.recentPlayback = nil
                 }
             },
             onPlaybackStarted: { [weak model] in

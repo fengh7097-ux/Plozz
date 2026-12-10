@@ -36,9 +36,14 @@ import UIKit
 
 @MainActor
 @Observable
-final class PlozziOSAppModel {
-    @ObservationIgnored var recentCloudPlayback: (sourceID: String, position: TimeInterval)?
+final class GuangyaSourceState {
+    var mountRevision = 0
+    @ObservationIgnored var recentPlayback: (sourceID: String, position: TimeInterval)?
+}
 
+@MainActor
+@Observable
+final class PlozziOSAppModel {
     /// One scoped detail-snapshot cache per profile/account identity, memoized for
     /// the app's lifetime. The iOS detail pages previously used
     /// `DetailSnapshotCache.ephemeral`, so nothing they loaded was restored: every
@@ -272,7 +277,7 @@ final class PlozziOSAppModel {
     var navigationLibrariesScopeKey: String {
         let credentials = accounts.map(\.connectionScopeKey).sorted().joined(separator: "|")
         let active = accountsProviders.activeAccountIDs.sorted().joined(separator: ",")
-        return "\(profiles.activeProfileID)#\(credentials)#\(active)#\(plexHomeUsers.plexIdentityGeneration)#\(offlineModeGeneration)#\(accountsProviders.activeSignInGeneration)#\(guangyaLibraryMountRevision)"
+        return "\(profiles.activeProfileID)#\(credentials)#\(active)#\(plexHomeUsers.plexIdentityGeneration)#\(offlineModeGeneration)#\(accountsProviders.activeSignInGeneration)#\(guangyaSource.mountRevision)"
     }
 
     var visibleNavigationLibraries: [AggregatedLibrary] {
@@ -572,11 +577,11 @@ final class PlozziOSAppModel {
     }
     let authenticatedHTTPResolver: ManagedAuthenticatedHTTPResolver
     let mediaShareRuntime: DefaultMediaShareRuntime
-    private(set) var guangyaLibraryMountRevision = 0
+    let guangyaSource = GuangyaSourceState()
 
     var visibleGuangyaCatalogKeys: Set<String> {
         guard isActiveProfileAuthorized, !isOfflineMode else { return [] }
-        _ = guangyaLibraryMountRevision
+        _ = guangyaSource.mountRevision
         let active = accountsProviders.activeAccountIDs
         let visibility = settings.homeVisibility.visibility
         var keys = Set<String>()
@@ -1378,7 +1383,7 @@ final class PlozziOSAppModel {
         let generation = profiles.selectionGeneration
         guard isCurrentGuangyaProvider(provider, generation: generation) else { throw CancellationError() }
         let oldCatalog = try provider.configureLibrary(mount)
-        guangyaLibraryMountRevision &+= 1
+        guangyaSource.mountRevision &+= 1
         if let oldCatalog {
             await mediaShareRuntime.fileCatalogCoordinator.invalidate(accountKey: oldCatalog)
         }
@@ -3752,7 +3757,7 @@ final class PlozziOSAppModel {
                 mediaShareAccountService.retireCredential(for: removedAccount)
                 if removedAccount.server.provider == .guangya {
                     let mounts = GuangyaLibraryMount.removeAll(accountID: id)
-                    guangyaLibraryMountRevision &+= 1
+                    guangyaSource.mountRevision &+= 1
                     let coordinator = mediaShareRuntime.fileCatalogCoordinator
                     Task {
                         for mount in mounts {

@@ -51,7 +51,7 @@ struct PlozziOSLibrarySelectionView: View {
             guard appModel.plexHomeUsers.pendingPlexPINRequest == nil else { return }
             await loadLibraries()
         }
-        .onChange(of: appModel.guangyaLibraryMountRevision) {
+        .onChange(of: appModel.guangyaSource.mountRevision) {
             Task { await loadLibraries(showProgress: false) }
         }
         .interactiveDismissDisabled()

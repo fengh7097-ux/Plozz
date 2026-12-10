@@ -40,7 +40,7 @@ struct GuangyaFolderView: View {
     @State private var libraryError: String?
 
     private var mounts: [GuangyaLibraryMount] {
-        _ = appModel.guangyaLibraryMountRevision
+        _ = appModel.guangyaSource.mountRevision
         return provider.libraryMounts
     }
 

@@ -93,9 +93,9 @@ final class PlayerTimelineClockPresentationTests: XCTestCase {
         model.currentSeconds = 120
         model.isPaused = true
         model.bufferedSeconds = 960
-        model.usesSourceDiskReadAhead = true
+        model.sourceTelemetry.usesSourceDiskReadAhead = true
         let pending = try render(model, width: 398, scrubbing: false, locale: "en_US", displayedSeconds: 120)
-        model.diskReadAhead = .init(
+        model.sourceTelemetry.diskReadAhead = .init(
             residentBytes: 300_000_000, effectiveBudgetBytes: 500_000_000, aheadBytes: 200_000_000, activeRequests: 1
         )
         let unmapped = try render(model, width: 398, scrubbing: false, locale: "en_US", displayedSeconds: 120)
@@ -109,7 +109,7 @@ final class PlayerTimelineClockPresentationTests: XCTestCase {
         XCTAssertEqual(red(unmappedPixels, at: 0.3), red(unmappedPixels, at: 0.9),
                        "A source byte count cannot fill the timeline from the legacy buffer position.")
 
-        model.diskReadAhead = .init(
+        model.sourceTelemetry.diskReadAhead = .init(
             residentBytes: 450_000_000, effectiveBudgetBytes: 500_000_000, aheadBytes: 350_000_000, activeRequests: 0,
             timeRanges: [240...480, 720...900]
         )
@@ -128,10 +128,10 @@ final class PlayerTimelineClockPresentationTests: XCTestCase {
         let model = PlayerControlsModel()
         model.duration = 1_200
         model.currentSeconds = 120
-        model.usesSourceDiskReadAhead = true
+        model.sourceTelemetry.usesSourceDiskReadAhead = true
 
         func readout(resident: Int64, ahead: Int64, recovering: Bool = false) throws -> [UInt8] {
-            model.diskReadAhead = .init(
+            model.sourceTelemetry.diskReadAhead = .init(
                 residentBytes: resident, effectiveBudgetBytes: 1_000_000_000,
                 aheadBytes: ahead, activeRequests: 1, isRecovering: recovering
             )

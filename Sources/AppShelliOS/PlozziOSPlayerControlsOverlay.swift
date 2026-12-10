@@ -139,7 +139,7 @@ struct PlozziOSPlayerControlsOverlay: View {
                         PlozziOSPlayerTopBar(
                             subtitleLayout: viewModel.controls.subtitleLayout,
                             pictureInPictureAvailable: pictureInPicture.isAvailable,
-                            sourceDownloadBytesPerSecond: viewModel.controls.sourceDownloadBytesPerSecond,
+                            sourceDownloadBytesPerSecond: viewModel.controls.sourceTelemetry.downloadBytesPerSecond,
                             onTogglePictureInPicture: {
                                 pictureInPicture.toggle()
                                 noteInteraction()
@@ -998,8 +998,9 @@ struct PlozziOSPlayerTimeline: View {
     @Environment(\.locale) private var locale
 
     var body: some View {
-        let diskReadAhead = model.diskReadAhead
-        let diskTimeRanges = diskReadAhead.flatMap { $0.timeRanges.isEmpty ? nil : $0.timeRanges }
+        let diskReadAhead = model.sourceTelemetry.diskReadAhead
+        let usesSourceDiskReadAhead = model.sourceTelemetry.usesSourceDiskReadAhead
+        let diskTimeRanges = diskReadAhead?.timeRanges ?? (usesSourceDiskReadAhead ? [] : nil)
         PlayerClockTimeline(model: model, enabled: model.timelineClock.isEnabled) { clock in
             let visibleClock = isScrubbing ? nil : clock
             let durationTime = playbackTime(model.duration)
@@ -1024,8 +1025,8 @@ struct PlozziOSPlayerTimeline: View {
                     if !isScrubbing {
                         if let diskReadAhead {
                             diskReadAheadLabel(diskReadAhead)
-                        } else if model.usesSourceDiskReadAhead {
-                            Text(verbatim: "磁盘预读未启用")
+                        } else if usesSourceDiskReadAhead {
+                            Text("磁盘预读暂无数据")
                                 .font(.caption2)
                                 .foregroundStyle(.white.opacity(0.85))
                                 .allowsHitTesting(false)

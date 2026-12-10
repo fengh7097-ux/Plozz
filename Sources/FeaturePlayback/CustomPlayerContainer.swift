@@ -760,24 +760,25 @@ final class PlayerInputViewController: UIViewController, UIGestureRecognizerDele
 
     private func refreshFromEngine() {
         #if os(iOS)
+        let telemetry = model.sourceTelemetry
         if view.window?.windowScene?.activationState == .foregroundActive {
             // Source data can arrive while playback is paused or the playhead is pinned.
             let diskReadAhead = engine.diskReadAhead
-            if model.diskReadAhead != diskReadAhead { model.diskReadAhead = diskReadAhead }
+            if telemetry.diskReadAhead != diskReadAhead { telemetry.diskReadAhead = diskReadAhead }
             let usesSourceDiskReadAhead = diskReadAhead != nil || engine.usesSourceDiskReadAhead
-            if model.usesSourceDiskReadAhead != usesSourceDiskReadAhead {
-                model.usesSourceDiskReadAhead = usesSourceDiskReadAhead
+            if telemetry.usesSourceDiskReadAhead != usesSourceDiskReadAhead {
+                telemetry.usesSourceDiskReadAhead = usesSourceDiskReadAhead
             }
             let now = ProcessInfo.processInfo.systemUptime
             if now >= nextDownloadSample {
                 nextDownloadSample = now + 1
                 let rate = sourceDownloadRate.sample(bytes: engine.sourceDownloadByteCount, at: now)
-                if model.sourceDownloadBytesPerSecond != rate { model.sourceDownloadBytesPerSecond = rate }
+                if telemetry.downloadBytesPerSecond != rate { telemetry.downloadBytesPerSecond = rate }
             }
         } else if nextDownloadSample > 0 {
             nextDownloadSample = 0
             sourceDownloadRate = SourceDownloadRate()
-            model.sourceDownloadBytesPerSecond = nil
+            telemetry.downloadBytesPerSecond = nil
         }
         #else
         // An advancing preview is active transport even though its video is paused.

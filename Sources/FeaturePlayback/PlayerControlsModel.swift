@@ -427,6 +427,14 @@ public final class SkipSegmentsModel {
     public init() {}
 }
 
+@MainActor
+@Observable
+public final class PlayerSourceTelemetry {
+    public var diskReadAhead: EngineDiskReadAhead?
+    public var usesSourceDiskReadAhead = false
+    public var downloadBytesPerSecond: Double?
+}
+
 /// Shared, observable state for the custom player's transport overlay.
 ///
 /// `PlayerViewModel` writes live playback facts (position, duration, buffered,
@@ -446,9 +454,7 @@ public final class PlayerControlsModel {
     public var duration: TimeInterval = 0
     public var currentSeconds: TimeInterval = 0
     public var bufferedSeconds: TimeInterval = 0
-    public var diskReadAhead: EngineDiskReadAhead?
-    public var sourceDownloadBytesPerSecond: Double?
-    public var usesSourceDiskReadAhead = false
+    public let sourceTelemetry = PlayerSourceTelemetry()
     public var isPaused: Bool = false
     /// The user's *intent* to be paused — mirrors the view model's truthful
     /// play/pause funnel (`intendsPause == !intendsPlayback`), not the engine's

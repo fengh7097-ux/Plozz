@@ -688,6 +688,7 @@ public struct TMDbMetadataProvider: ArtworkProvider {
     package func exactSeriesID(for series: MediaItem, language: String) async throws -> Int? {
         guard isEnabled, series.kind == .series else { return nil }
         let query = MetadataQuery(series).forMetadataLanguage(Self.textLanguageTag(language))
+            .matchingLocalFiles(seriesPremiereYear: series.productionYear)
         return try await detailID(for: query).flatMap { Int($0) }
     }
 

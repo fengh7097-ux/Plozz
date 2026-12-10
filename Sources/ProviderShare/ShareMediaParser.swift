@@ -313,7 +313,11 @@ enum ShareMediaParser {
     private static func classifyMountedEpisode(relPath: String, rootName: String) -> Episode? {
         let components = relPath.split(separator: "/").map(String.init)
         guard let filename = components.last else { return nil }
-        let ancestors = [rootName] + Array(components.dropLast())
+        let rootFolders = rootName.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+        guard rootFolders.allSatisfy({
+            !$0.isEmpty && $0 != "." && $0 != ".." && !$0.contains("\0")
+        }) else { return nil }
+        let ancestors = rootFolders + Array(components.dropLast())
         let seasonIndex = ancestors.firstIndex { mountedSeasonNumber($0) != nil }
         let showFolders = ancestors.prefix(seasonIndex ?? ancestors.count)
         let candidates = showFolders.reversed().compactMap { folder -> (String, String, Int?)? in
@@ -323,7 +327,7 @@ enum ShareMediaParser {
         }
         let stem = (filename as NSString).deletingPathExtension
         let season = ancestors.reversed().compactMap(mountedSeasonNumber).first
-        let explicitEpisode = parseEpisode(stem: stem, parentFolder: nil)
+        let explicitEpisode = parseEpisode(stem: stem, parentFolder: nil, includesTrailingYear: false)
         guard var episode = explicitEpisode
             ?? parseBareEpisode(stem: stem, seasonFolder: season.map { "S\($0)" }, showFolder: nil),
             episode.episode > 0 else { return nil }
@@ -332,12 +336,14 @@ enum ShareMediaParser {
             return nil
         }
         let numericTitle = explicitEpisode != nil && !episode.series.isEmpty && episode.series.allSatisfy(\.isNumber)
+        if numericTitle, episode.year.map(String.init) == episode.series { episode.year = nil }
         let needsSeriesTitle = !numericTitle && isMountedCollectionTitle(episode.series)
         let folder = needsSeriesTitle
             ? candidates.first
             : candidates.first { mountedTitlesAgree(episode.series, $0.1) }
         var identityPath = filename
-        if let (rawFolder, title, year) = folder {
+        if let (rawFolder, title, year) = folder,
+           episode.year == nil || year == nil || episode.year == year {
             episode.series = title
             episode.year = year ?? episode.year
             identityPath = rawFolder + "/" + filename
@@ -669,7 +675,7 @@ enum ShareMediaParser {
 
     // MARK: - Episode
 
-    static func parseEpisode(stem: String, parentFolder: String?) -> Episode? {
+    static func parseEpisode(stem: String, parentFolder: String?, includesTrailingYear: Bool = true) -> Episode? {
         let ns = stem as NSString
         let full = NSRange(location: 0, length: ns.length)
         for regex in episodePatterns {
@@ -694,7 +700,7 @@ enum ShareMediaParser {
             // AFTER it ("Show S01E01 2025 2160p NF …" — a very common pattern), which
             // would otherwise be lost and leave the series undated. Used for
             // same-name disambiguation at enrichment.
-            let year = normalized.year ?? leadingYear(in: after)
+            let year = normalized.year ?? (includesTrailingYear ? leadingYear(in: after) : nil)
 
             return Episode(series: series, season: season, episode: episode,
                            title: title, year: year)

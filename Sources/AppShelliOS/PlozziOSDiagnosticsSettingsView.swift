@@ -8,6 +8,7 @@ import FeatureSettings
 import Foundation
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 struct PlozziOSDiagnosticsSettingsView: View {
     let appModel: PlozziOSAppModel
@@ -127,7 +128,9 @@ private struct PlozziOSRecentActivityView: View {
             if let playbackReport = PlaybackSourceDiagnostics.lastReport() {
                 Section {
                     Button {
-                        UIPasteboard.general.string = playbackReport
+                        UIPasteboard.general.setItems(
+                            [[UTType.plainText.identifier: playbackReport]], options: [.localOnly: true]
+                        )
                         copiedPlayback = true
                     } label: {
                         Label {

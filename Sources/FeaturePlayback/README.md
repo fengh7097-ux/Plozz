@@ -3072,8 +3072,9 @@ The iOS on-demand Playback Diagnostics sheet can copy the active source report.
 It includes the decoder pipeline, contiguous verified disk bytes, staged bytes,
 request concurrency and recent HTTP Range timing when the source exposes them.
 The current app process keeps the newest captured report when playback stops or
-its engine is torn down after a failure. Reports exclude file names, URL paths
-and queries, credentials, and header values other than the parsed retry delay.
+its engine is torn down after a failure. An automatic retry includes the most
+recent earlier attempt that collected Range history. Reports exclude file names,
+URL paths and queries, credentials, and header values other than the parsed retry delay.
 
 Live style edits use the same profile-scoped `SubtitleStyleStore.liveTV`
 override as Settings, with changes propagated to already-created settings models

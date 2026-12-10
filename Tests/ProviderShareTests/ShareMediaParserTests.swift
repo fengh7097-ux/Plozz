@@ -1,4 +1,5 @@
 import CoreModels
+import MediaTransportCore
 import XCTest
 @testable import ProviderShare
 
@@ -6,6 +7,66 @@ import XCTest
 /// bare-numbered anime/TV must read as episodes when the folder tree says "series",
 /// while movies whose title ends in a number must stay movies in a movie context.
 final class ShareMediaParserTests: XCTestCase {
+    func testMountedSeasonCanReadBareFilenamesWithItsParentShowPath() {
+        let configuration = MediaShareLibraryConfiguration(name: "第二季", contentType: .tvShows)
+        guard case .episode(let episode) = ShareMediaParser.classify(
+            relPath: "01.mkv", configuration: configuration, mountedSeriesRoot: "斯巴达克斯/第二季"
+        ) else { return XCTFail("Expected a mounted episode") }
+        XCTAssertEqual(episode.series, "斯巴达克斯")
+        XCTAssertEqual(episode.season, 2)
+        XCTAssertEqual(episode.episode, 1)
+    }
+
+    func testMountedTVRejectsYearsAndIDsFromAConflictingSameNameFolder() throws {
+        let configuration = MediaShareLibraryConfiguration(name: "云盘", contentType: .tvShows)
+        let folder = "The Office (2005) [tmdb-2316] [tvdb-73244]"
+        let misfiled = "\(folder)/The Office (2001) S01E01.mkv"
+        let matching = "\(folder)/Season 1/S01E01.mkv"
+        let wrongFolder = try XCTUnwrap(ShareScanner.asset(
+            relPath: misfiled,
+            entry: RemoteFileEntry(relativePath: misfiled, kind: .file, stableFileID: "file-a"),
+            libraryConfiguration: configuration, mountedSeriesRoot: configuration.name
+        ))
+        let rightFolder = try XCTUnwrap(ShareScanner.asset(
+            relPath: matching,
+            entry: RemoteFileEntry(relativePath: matching, kind: .file, stableFileID: "file-b"),
+            libraryConfiguration: configuration, mountedSeriesRoot: configuration.name
+        ))
+        XCTAssertEqual(wrongFolder.year, 2001)
+        XCTAssertTrue(wrongFolder.explicitProviderIDs.isEmpty)
+        XCTAssertEqual(rightFolder.year, 2005)
+        XCTAssertEqual(rightFolder.explicitProviderIDs["tmdb"], "2316")
+        XCTAssertNotEqual(wrongFolder.seriesKey, rightFolder.seriesKey)
+        XCTAssertEqual(wrongFolder.relPath, misfiled)
+        XCTAssertEqual(wrongFolder.sourceFileID, "file-a")
+    }
+
+    func testMountedTVSeparatesUntaggedSameNameSeriesAndKeepsSeasonYearsOutOfIdentity() throws {
+        let configuration = MediaShareLibraryConfiguration(name: "云盘", contentType: .tvShows)
+        let paths = [
+            "The Office (2001)/The Office (2001) S01E01.mkv",
+            "The Office (2005)/The Office (2005) S01E01.mkv",
+            "The Office (2005)/Season 2/The Office S02E01 2006.mkv",
+            "The Office (2005)/Season 2/S02E02.mkv",
+        ]
+        let assets = try paths.map { path in
+            try XCTUnwrap(ShareScanner.asset(
+                relPath: path, entry: RemoteFileEntry(relativePath: path, kind: .file),
+                libraryConfiguration: configuration, mountedSeriesRoot: configuration.name
+            ))
+        }
+        XCTAssertNotEqual(assets[0].seriesKey, assets[1].seriesKey)
+        XCTAssertEqual(Set(assets.dropFirst().map(\.seriesKey)).count, 1)
+        XCTAssertEqual(assets.map(\.year), [2001, 2005, 2005, 2005])
+        let legacy = try paths.prefix(2).map { path in
+            try XCTUnwrap(ShareScanner.asset(
+                relPath: path, entry: RemoteFileEntry(relativePath: path, kind: .file),
+                libraryConfiguration: configuration
+            ))
+        }
+        XCTAssertEqual(legacy[0].seriesKey, legacy[1].seriesKey)
+    }
+
     func testMountedTVDoesNotGiveUnrelatedNamedFilesTheCollectionTitleOrID() {
         let configuration = MediaShareLibraryConfiguration(name: "云盘", contentType: .tvShows)
         let folder = "影视资源库 [tmdb-9999]"

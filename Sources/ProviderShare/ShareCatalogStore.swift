@@ -52,6 +52,7 @@ actor ShareCatalogStore {
 
     private let url: URL
     private let enrichmentSaveFailurePoint: EnrichmentSaveFailurePoint?
+    private let keepsMountedSeriesGrouping: Bool
     private let metadataConfig: @Sendable () -> MetadataEnrichmentConfig
     /// The actor-confined SQLite handle owner. Never escapes this actor and is only
     /// ever touched under the store's isolation, preserving the single-connection,
@@ -135,6 +136,7 @@ actor ShareCatalogStore {
         accountKey: String,
         directory: URL? = nil,
         enrichmentSaveFailurePoint: EnrichmentSaveFailurePoint? = nil,
+        keepsMountedSeriesGrouping: Bool = false,
         metadataConfig: @escaping @Sendable () -> MetadataEnrichmentConfig = {
             MetadataEnrichmentConfig()
         },
@@ -146,6 +148,7 @@ actor ShareCatalogStore {
         self.url = fileURL
         self.connection = CatalogConnection(url: fileURL)
         self.enrichmentSaveFailurePoint = enrichmentSaveFailurePoint
+        self.keepsMountedSeriesGrouping = keepsMountedSeriesGrouping
         self.metadataConfig = metadataConfig
         self.writeChunkBoundary = writeChunkBoundary
     }
@@ -424,7 +427,7 @@ actor ShareCatalogStore {
         """
         // Preload the series-merge alias map once so a reconciled typo key stays
         // folded across re-scans without a per-row lookup in the hot write loop.
-        let seriesAliases = reconciler.seriesMergeMap()
+        let seriesAliases = keepsMountedSeriesGrouping ? [:] : reconciler.seriesMergeMap()
 
         var index = 0
         while index < assets.count {
@@ -792,6 +795,7 @@ actor ShareCatalogStore {
         }
         let succeeded =
             exec("DELETE FROM enrichment;")
+            && (!keepsMountedSeriesGrouping || exec("DELETE FROM series_merge;"))
             && exec("""
                 DELETE FROM metadata_values
                 WHERE source NOT IN ('localNFO','filename','localArtwork');
@@ -2722,7 +2726,7 @@ actor ShareCatalogStore {
                 }) {
                     derivedCatalogWritten = reclassifySeriesToAnime(seriesKey: key)
                 }
-                if derivedCatalogWritten {
+                if derivedCatalogWritten, !keepsMountedSeriesGrouping {
                     let outcome = reconciler.reconcileSeriesByStrongID(
                         key: key,
                         ids: merged.providerIDs,
@@ -2932,13 +2936,18 @@ actor ShareCatalogStore {
     func seriesFolderPremiereYear(seriesKey: String, storedTitle: String) -> Int? {
         ensureOpen()
         guard db != nil else { return nil }
+        if keepsMountedSeriesGrouping, let year = ShareCatalogID.mountedSeriesPremiereYear(fromSeriesKey: seriesKey) {
+            return year
+        }
         return readQueries.seriesFolderPremiereYear(seriesKey: seriesKey, storedTitle: storedTitle)
     }
 
     /// The explicit TheTVDB id a series' folder/filenames declared via `[tvdb-####]`.
     func seriesEmbeddedTVDBID(seriesKey: String) -> String? {
         ensureOpen()
-        guard db != nil else { return nil }
+        // Mounted catalogs already persisted the trusted filename/folder IDs.
+        // Reading raw ancestors here would reintroduce discarded folder IDs.
+        guard db != nil, !keepsMountedSeriesGrouping else { return nil }
         return readQueries.seriesEmbeddedTVDBID(seriesKey: seriesKey)
     }
 

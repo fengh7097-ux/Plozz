@@ -33,6 +33,7 @@ final class GuangyaFolderSelection {
         let id: String
         let title: String
         let ancestors: [String]
+        var parentTitle: String? = nil
     }
 
     let generation: Int
@@ -74,6 +75,7 @@ struct GuangyaFolderView: View {
     let route: PlozziOSLibraryRoute
     let title: String
     let ancestors: [String]
+    let parentTitle: String?
     @State private var selection: GuangyaFolderSelection
     @State private var items: [MediaItem] = []
     @State private var page = 0
@@ -90,13 +92,15 @@ struct GuangyaFolderView: View {
 
     init(
         appModel: PlozziOSAppModel, provider: GuangyaProvider, route: PlozziOSLibraryRoute, title: String,
-        librarySelectionID: UUID? = nil, selection: GuangyaFolderSelection? = nil, ancestors: [String] = []
+        librarySelectionID: UUID? = nil, selection: GuangyaFolderSelection? = nil,
+        ancestors: [String] = [], parentTitle: String? = nil
     ) {
         self.appModel = appModel
         self.provider = provider
         self.route = route
         self.title = title
         self.ancestors = ancestors
+        self.parentTitle = parentTitle
         _selection = State(initialValue: selection ?? GuangyaFolderSelection(
             generation: appModel.profiles.selectionGeneration, librarySelectionID: librarySelectionID
         ))
@@ -198,7 +202,9 @@ struct GuangyaFolderView: View {
             } else {
                 if !isRoot {
                     Button {
-                        openLibraryTypes(for: [.init(id: route.containerID, title: title, ancestors: ancestors)])
+                        openLibraryTypes(for: [.init(
+                            id: route.containerID, title: title, ancestors: ancestors, parentTitle: parentTitle
+                        )])
                     } label: {
                         Label("Use This Folder", systemImage: "folder.badge.plus")
                     }
@@ -259,7 +265,9 @@ struct GuangyaFolderView: View {
     @ViewBuilder
     private func folderEntry(_ item: MediaItem) -> some View {
         if item.kind == .folder {
-            let folder = GuangyaFolderSelection.Folder(id: item.id, title: item.title, ancestors: ancestors + [route.containerID])
+            let folder = GuangyaFolderSelection.Folder(
+                id: item.id, title: item.title, ancestors: ancestors + [route.containerID], parentTitle: isRoot ? nil : title
+            )
             HStack(spacing: 0) {
                 // The link owns this push in the same stack as Browse Files.
                 // It doesn't depend on a value destination registered on the pushed root.
@@ -268,7 +276,7 @@ struct GuangyaFolderView: View {
                     GuangyaFolderView(
                         appModel: appModel, provider: provider,
                         route: .init(library: library, accountID: item.sourceAccountID), title: folder.title,
-                        selection: selection, ancestors: folder.ancestors
+                        selection: selection, ancestors: folder.ancestors, parentTitle: folder.parentTitle
                     )
                 } label: {
                     Label { Text(verbatim: folder.title) } icon: { Image(systemName: "folder") }
@@ -323,7 +331,9 @@ struct GuangyaFolderView: View {
     }
 
     private func chooseLibrary(_ content: GuangyaLibraryMount.Content) {
-        let mounts = foldersToMount.map { GuangyaLibraryMount(folderID: $0.id, title: $0.title, content: content) }
+        let mounts = foldersToMount.map {
+            GuangyaLibraryMount(folderID: $0.id, title: $0.title, content: content, parentTitle: $0.parentTitle)
+        }
         updateLibrary {
             try await appModel.configureGuangyaLibraries(
                 mounts, provider: provider, generation: selection.generation, selectionID: selection.librarySelectionID
@@ -399,6 +409,7 @@ private struct GuangyaMountScanStatus<Content: View>: View {
     @ViewBuilder let content: () -> Content
     @Environment(\.locale) private var locale
     @State private var counts: (discovered: Int, indexed: Int, unindexed: Int)?
+    @State private var didReadCounts = false
 
     var body: some View {
         if let accountID = provider.rootLibrary.sourceAccountID {
@@ -416,14 +427,24 @@ private struct GuangyaMountScanStatus<Content: View>: View {
                         .font(.footnote)
                         .plozzForeground(.secondary)
                         .settingsPreviewRow()
+                } else if didReadCounts && state?.lastScanAt != nil {
+                    Text(verbatim: locale.language.languageCode?.identifier == "zh"
+                         ? "未取得完整扫描结果。可从本行菜单重新扫描。"
+                         : "The scan was incomplete. You can scan again from this row’s menu.")
+                        .font(.footnote)
+                        .plozzForeground(.secondary)
+                        .settingsPreviewRow()
                 }
             }
             .task(id: ScanState(isScanning: state?.isScanning == true, lastScan: state?.lastScanAt)) {
                 counts = nil
+                didReadCounts = false
                 guard state?.isScanning != true else { return }
                 do {
                     let snapshot = try await provider.completedScanCounts(mount)
-                    if !Task.isCancelled { counts = snapshot }
+                    guard !Task.isCancelled else { return }
+                    counts = snapshot
+                    didReadCounts = true
                 } catch {
                     // The scan or source can disappear while the storage is opening.
                 }

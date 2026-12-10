@@ -140,6 +140,11 @@ protocol EngineHandoffCoordinatorHost: AnyObject {
     var handoffMediaServicesResumePosition: TimeInterval { get }
     func handoffPrepareMediaServicesRecovery()
 
+    #if os(iOS)
+    /// Takes a diagnostic snapshot before recovery discards the source reader.
+    func handoffPreservePlaybackSourceAttempt()
+    #endif
+
     /// Records the range whose criteria the next `playResolved` should re-apply
     /// unchanged after a fresh-engine retry (or clears it).
     func handoffSetPendingPreservedDynamicRange(_ range: SourceDynamicRange?)
@@ -166,6 +171,9 @@ protocol EngineHandoffCoordinatorHost: AnyObject {
 
 extension EngineHandoffCoordinatorHost {
     func handoffHandleStartupTimeout() -> Bool { false }
+    #if os(iOS)
+    func handoffPreservePlaybackSourceAttempt() {}
+    #endif
 }
 // MARK: - Coordinator
 
@@ -311,6 +319,9 @@ final class EngineHandoffCoordinator {
         guard let host else { return false }
         let oldEngine = engine
         let replacementGeneration = host.handoffDynamicRangeLoadGeneration
+        #if os(iOS)
+        host.handoffPreservePlaybackSourceAttempt()
+        #endif
         clearEngineCallbacks()
         oldEngine.stop(preserveDisplayMode: preserveDisplayMode)
         engineRequiresReplacement = true
@@ -526,12 +537,18 @@ final class EngineHandoffCoordinator {
         case .swapAlternate(let kind, let resume):
             guard let request else { host.handoffSetPhase(.failed(error)); return }
             PlozzLog.playback.info("Engine failed; swapping to the alternate engine")
+            #if os(iOS)
+            host.handoffPreservePlaybackSourceAttempt()
+            #endif
             await host.handoffPlayResolved(
                 request, engineKind: kind, startPosition: resume, recoveryEvent: .compatibilityRetry
             )
 
         case .forceServerTranscode(let resume):
             PlozzLog.playback.info("Direct play failed; retrying with server transcode")
+            #if os(iOS)
+            host.handoffPreservePlaybackSourceAttempt()
+            #endif
             await host.handoffStartPlayback(forceTranscode: true, resumeOverride: resume)
 
         case .exhausted:

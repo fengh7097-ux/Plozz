@@ -75,6 +75,10 @@ final class GuangyaLibrarySelectionTests: XCTestCase {
         XCTAssertEqual(summary?.indexed, 1)
         XCTAssertEqual(summary?.unindexed, 1)
 
+        let beforeMigration = try await provider.latest(limit: 10, inLibraries: [libraries[1].id])
+        XCTAssertEqual(beforeMigration.map(\.title), ["Severance"],
+                       "An incomplete migration must leave the existing library browseable")
+
         let libraryRecent = try await provider.libraryRecentlyAddedPage(in: libraries[0].id, kind: .movie,
                                                                         startIndex: 0, limit: 10)
         let allRecent = try await provider.latest(limit: 10)
@@ -105,6 +109,10 @@ final class GuangyaLibrarySelectionTests: XCTestCase {
         let updated = GuangyaLibraryMount(folderID: "first", title: "Series", content: .tvShows)
         XCTAssertEqual(try GuangyaLibraryMount.upsert(updated, accountID: accountID), old)
         XCTAssertEqual(GuangyaLibraryMount.loadAll(accountID: accountID), [updated, shows])
+
+        let season = GuangyaLibraryMount(folderID: "season", title: "第二季", content: .tvShows, parentTitle: "剧集甲")
+        try GuangyaLibraryMount.upsert(season, accountID: accountID)
+        XCTAssertEqual(GuangyaLibraryMount.loadAll(accountID: accountID).last?.mountedSeriesRoot, "剧集甲/第二季")
     }
 
     func testNestedFolderSelectionsAreSavedTogetherOnlyAfterEveryFolderIsValidated() async throws {

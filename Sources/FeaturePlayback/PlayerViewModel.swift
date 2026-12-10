@@ -369,6 +369,7 @@ public final class PlayerViewModel {
     @ObservationIgnored private let diagnosticJournal: PlaybackDiagnosticJournal
     #if os(iOS)
     @ObservationIgnored private var preservedPlaybackSourceReport: String?
+    @ObservationIgnored private var previousPlaybackSourceAttempt: (id: UUID, report: String)?
     #endif
     /// The chosen `MediaVersion.id` (Jellyfin `MediaSourceId` / Plex `Media` id)
     /// to play when the title has multiple versions; `nil` plays the default.
@@ -3188,16 +3189,25 @@ public final class PlayerViewModel {
     #if os(iOS)
     func playbackSourceDiagnosticReport() -> String {
         if engine.status == .idle, let preservedPlaybackSourceReport { return preservedPlaybackSourceReport }
+        return exportPlaybackSourceReport(playbackSourceAttemptReport(rangeHistory: engine.sourceRangeDiagnosticReport))
+    }
+
+    private func playbackSourceAttemptReport(rangeHistory: String?) -> String {
         let phaseCode: String
         switch phase {
         case .ready: phaseCode = engine.isPaused ? "paused" : "playing"
         case .loading: phaseCode = "loading"
         case .failed: phaseCode = "failed"
         }
-        return PlaybackSourceDiagnostics.report(
+        return PlaybackSourceDiagnostics.attemptReport(
             provider: provider.kind, engineKind: currentEngineKind,
-            phase: diagnosticPhase?.rawValue ?? phaseCode, engine: engine
+            phase: diagnosticPhase?.rawValue ?? phaseCode, engine: engine, rangeHistory: rangeHistory
         )
+    }
+
+    private func exportPlaybackSourceReport(_ attempt: String) -> String {
+        let previous: String? = previousPlaybackSourceAttempt.flatMap { $0.id == diagnosticAttempt ? nil : $0.report }
+        return PlaybackSourceDiagnostics.export(current: attempt, previousRangeAttempt: previous)
     }
 
     private func preservePlaybackSourceDiagnostics() {
@@ -3746,6 +3756,18 @@ extension PlayerViewModel: EngineHandoffCoordinatorHost {
     func handoffConfigureEngineCallbacks() {
         configureEngineCallbacks()
     }
+
+    #if os(iOS)
+    func handoffPreservePlaybackSourceAttempt() {
+        guard let history = engine.sourceRangeDiagnosticReport else { return }
+        let attempt = playbackSourceAttemptReport(rangeHistory: history)
+        let report = exportPlaybackSourceReport(attempt)
+        preservedPlaybackSourceReport = report
+        PlaybackSourceDiagnostics.preserve(report, startedAt: diagnosticStartedAt)
+        // Keep a raw attempt so later retries can replace it without accumulating older reports.
+        previousPlaybackSourceAttempt = (diagnosticAttempt, attempt)
+    }
+    #endif
 
     func handoffPlayResolved(
         _ request: PlaybackRequest,

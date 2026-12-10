@@ -2485,6 +2485,7 @@ struct PlozziOSDetailHeroForeground: View {
     @State private var isVersionPickerPresented = false
     @State var sourceMenu = PlaybackSourceMenuState()
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.locale) private var locale
     @Environment(\.discPlaybackDefault) private var discPlaybackDefault
     @Environment(PlozziOSAppModel.self) private var appModel
 
@@ -2974,7 +2975,10 @@ struct PlozziOSDetailHeroForeground: View {
                     systemImage: entry.action.systemImage
                 )]
             } ?? []) + (onMatchMetadata == nil ? [] : [
-                PlaybackSourceMenuAction(id: "match-tmdb", title: "Match TMDB", systemImage: "magnifyingglass")
+                PlaybackSourceMenuAction(
+                    id: "match-tmdb", title: PlozziOSGuangyaMetadataCopy.title(locale: locale),
+                    systemImage: "magnifyingglass"
+                )
             ])
         ) {
             Image(systemName: "ellipsis")
@@ -3071,7 +3075,13 @@ struct PlozziOSDetailHeroForeground: View {
             )
         }
         if let onMatchMetadata {
-            Button("Match TMDB", systemImage: "magnifyingglass", action: onMatchMetadata)
+            Button(action: onMatchMetadata) {
+                Label {
+                    Text(PlozziOSGuangyaMetadataCopy.title(locale: locale))
+                } icon: {
+                    Image(systemName: "magnifyingglass")
+                }
+            }
         }
         sourceVersionMenuActions
     }

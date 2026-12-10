@@ -9,6 +9,34 @@ import SQLite3
 /// does "date added" stay first-discovery across re-scans, does the index survive
 /// a relaunch, and do the id shapes resolve back to rich items?
 final class ShareCatalogStoreTests: XCTestCase {
+    func testMountedSeriesIgnoresAnUntrustedFolderTagAndKeepsGroupsAfterEnrichment() async throws {
+        let directory = tempDir()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = ShareCatalogStore(accountKey: "mounted", directory: directory, keepsMountedSeriesGrouping: true)
+        var first = episode("The Office (2005) [tvdb-73244]/The Office (2001) S01E01.mkv", series: "The Office", season: 1, episode: 1)
+        first.seriesKey = "office~2001"
+        first.year = 2001
+        var second = episode("The Office (2005)/The Office (2005) S01E01.mkv", series: "The Office", season: 1, episode: 1)
+        second.seriesKey = "office~2005"
+        second.year = 2005
+        await store.upsert([first, second], scanID: 1)
+
+        let rawTVDBID = await store.seriesEmbeddedTVDBID(seriesKey: "office~2001")
+        XCTAssertNil(rawTVDBID)
+        let premiere = await store.seriesFolderPremiereYear(seriesKey: "office~2001", storedTitle: "The Office")
+        XCTAssertEqual(premiere, 2001)
+        for key in ["office~2001", "office~2005"] {
+            let saved = await store.saveEnrichment(
+                itemID: ShareCatalogID.series(key), EnrichmentRecord(providerIDs: ["Tmdb": "2316"]), version: 1
+            )
+            XCTAssertTrue(saved)
+        }
+        let series = await store.series(in: .tv, offset: 0, limit: 10)
+        XCTAssertEqual(Set(series.map(\.id)), ["series:office~2001", "series:office~2005"])
+        let original = await store.episodes(seriesKey: "office~2001", season: 1)
+        XCTAssertEqual(original.map(\.id), [ShareCatalogID.file(first.relPath)])
+    }
+
     private func tempDir() -> URL {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("plozz-share-catalog-tests-\(UUID().uuidString)", isDirectory: true)

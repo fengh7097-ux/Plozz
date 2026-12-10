@@ -13,11 +13,13 @@ public struct GuangyaLibraryMount: Codable, Equatable, Sendable {
     public let folderID: String
     public let title: String
     public let content: Content
+    public let parentTitle: String?
 
-    public init(folderID: String, title: String, content: Content) {
+    public init(folderID: String, title: String, content: Content, parentTitle: String? = nil) {
         self.folderID = folderID
         self.title = title
         self.content = content
+        self.parentTitle = parentTitle
     }
 
     public func catalogKey(accountID: String) -> String {
@@ -36,6 +38,11 @@ public struct GuangyaLibraryMount: Codable, Equatable, Sendable {
 
     var configuration: MediaShareLibraryConfiguration {
         MediaShareLibraryConfiguration(name: title, contentType: content == .movies ? .movies : .tvShows)
+    }
+
+    var mountedSeriesRoot: String? {
+        guard content == .tvShows, let parentTitle else { return nil }
+        return parentTitle + "/" + title
     }
 
     private static let lock = NSLock()

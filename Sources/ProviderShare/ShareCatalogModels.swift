@@ -232,6 +232,19 @@ package enum ShareCatalogID {
         return safeTag.isEmpty ? base : "\(base)-\(safeTag)"
     }
 
+    /// A date-qualified identity for mounted titles without an explicit ID.
+    /// The tilde cannot appear in the normalized title key.
+    static func mountedSeriesKey(fromTitle title: String, providerTag: String?, premiereYear: Int?) -> String {
+        let key = seriesKey(fromTitle: title, providerTag: providerTag)
+        guard providerTag == nil, let premiereYear else { return key }
+        return "\(key)~\(premiereYear)"
+    }
+
+    static func mountedSeriesPremiereYear(fromSeriesKey key: String) -> Int? {
+        guard let delimiter = key.lastIndex(of: "~") else { return nil }
+        return Int(key[key.index(after: delimiter)...])
+    }
+
     /// Stable, filesystem/id-safe grouping key for a series title (case-,
     /// punctuation- and article-insensitive) so "Breaking Bad" / "breaking.bad"
     /// collapse to one series — and, crucially, so the SAME show under

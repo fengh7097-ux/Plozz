@@ -146,10 +146,10 @@ public final class GuangyaProvider: MediaProvider, MediaFileBrowsing, MediaSortF
         for mount in mounts {
             guard libraryIDs?.contains(mount.library(accountID: accountID).id) != false else { continue }
             let reader = try await catalog(for: mount)
-            if mount.content == .tvShows, !(await classificationIsCurrent(mount)) { continue }
+            let trusted = await trustsTitleMetadata(mount)
             let rows = await reader.latest(limit: limit)
             try checkCurrent(mount)
-            items += rows.map { project($0, mount: mount) }
+            items += rows.map { project($0, mount: mount, trusted: trusted) }
         }
         items.sort {
             let lhs = $0.librarySortValues?.dateAdded ?? .distantPast
@@ -163,13 +163,27 @@ public final class GuangyaProvider: MediaProvider, MediaFileBrowsing, MediaSortF
     public func search(query: String, limit: Int) async throws -> [MediaItem] {
         guard limit > 0 else { return [] }
         let mounts = libraryMounts
+        let titleQuery = LibrarySearchQuery(query)
         var items: [MediaItem] = []
         for mount in mounts {
             let reader = try await catalog(for: mount)
-            if mount.content == .tvShows, !(await classificationIsCurrent(mount)) { continue }
-            let rows = await reader.search(query: query, limit: limit - items.count)
+            let trusted = await trustsTitleMetadata(mount)
+            let remaining = limit - items.count
+            var matches: [MediaItem] = []
+            if trusted {
+                let catalogKey = mount.catalogKey(accountID: accountID)
+                for key in manualMetadata.itemIDs(matching: titleQuery, catalogKey: catalogKey) {
+                    if let row = await reader.item(id: key) { matches.append(row) }
+                    if matches.count == remaining { break }
+                }
+            }
+            if matches.count < remaining {
+                matches += await reader.search(query: query, limit: remaining)
+            }
             try checkCurrent(mount)
-            items += rows.map { project($0, mount: mount) }
+            var seen = Set<String>()
+            items += matches.filter { seen.insert($0.id).inserted }.prefix(remaining)
+                .map { project($0, mount: mount, trusted: trusted) }
             if items.count >= limit { break }
         }
         guard mounts == libraryMounts else { throw CancellationError() }
@@ -204,12 +218,11 @@ public final class GuangyaProvider: MediaProvider, MediaFileBrowsing, MediaSortF
             let reader = try await catalog(for: mount)
             guard let item = await reader.item(id: key) else { throw AppError.notFound }
             try checkCurrent(mount)
-            let current = await classificationIsCurrent(mount)
-            if !current, item.kind == .series || item.kind == .season { throw AppError.notFound }
-            if current, correctedTitle(item, mount: mount) == nil {
+            let trusted = await trustsTitleMetadata(mount)
+            if trusted, correctedTitle(item, mount: mount) == nil {
                 await catalogCoordinator?.enrichItem(accountKey: mount.catalogKey(accountID: accountID), itemID: key)
             }
-            if current, let seriesID = item.seriesID, item.kind == .episode || item.kind == .season,
+            if trusted, let seriesID = item.seriesID, item.kind == .episode || item.kind == .season,
                let series = await reader.item(id: seriesID) {
                 let parent = correctedTitle(series, mount: mount)
                 let context = await metadataContext()
@@ -229,7 +242,7 @@ public final class GuangyaProvider: MediaProvider, MediaFileBrowsing, MediaSortF
                 return project(row, mount: mount)
             }
             try checkCurrent(mount)
-            return project(item, mount: mount)
+            return project(item, mount: mount, trusted: trusted)
         }
         guard let item = lock.withLock({ listedItems[id] }) else { throw AppError.notFound }
         return item
@@ -239,20 +252,24 @@ public final class GuangyaProvider: MediaProvider, MediaFileBrowsing, MediaSortF
         if itemID.hasPrefix(Self.indexItemPrefix) {
             guard let (mount, key) = indexedItem(itemID) else { throw AppError.notFound }
             let reader = try await catalog(for: mount)
-            guard await classificationIsCurrent(mount) else { return [] }
+            let trusted = await trustsTitleMetadata(mount)
             let season = ShareCatalogID.seasonComponents(forSeasonID: key)
             guard let seriesKey = season?.seriesKey ?? ShareCatalogID.seriesKey(forSeriesID: key),
                   let series = await reader.item(id: ShareCatalogID.series(seriesKey)) else { return [] }
-            let corrected = correctedTitle(series, mount: mount)
+            let corrected = trusted ? correctedTitle(series, mount: mount) : nil
             let parent = corrected ?? series
             let context = await metadataContext()
             let rows: [MediaItem]
             if let season {
                 let local = await reader.episodes(seriesKey: seriesKey, season: season.season)
-                let episodes = GuangyaMetadataPresentation.episodeCards(local).map {
-                    GuangyaMetadataPresentation.applyingParent(parent, to: $0, corrected: corrected != nil)
+                if trusted {
+                    let episodes = GuangyaMetadataPresentation.episodeCards(local).map {
+                        GuangyaMetadataPresentation.applyingParent(parent, to: $0, corrected: corrected != nil)
+                    }
+                    rows = try await episodesWithMetadata(episodes, series: parent, season: season.season, context: context)
+                } else {
+                    rows = local
                 }
-                rows = try await episodesWithMetadata(episodes, series: parent, season: season.season, context: context)
             } else {
                 rows = await reader.seasons(seriesKey: seriesKey).map {
                     var copy = GuangyaMetadataPresentation.applyingParent(parent, to: $0, corrected: corrected != nil)
@@ -263,7 +280,7 @@ public final class GuangyaProvider: MediaProvider, MediaFileBrowsing, MediaSortF
                 }
             }
             try checkCurrent(mount)
-            return rows.map { project($0, mount: mount) }
+            return rows.map { project($0, mount: mount, trusted: trusted) }
         }
         return try await folder(itemID, page: 0).items
     }
@@ -275,9 +292,7 @@ public final class GuangyaProvider: MediaProvider, MediaFileBrowsing, MediaSortF
             return MediaPage(items: [], startIndex: request.startIndex, totalCount: 0)
         }
         let reader = try await catalog(for: mount)
-        if mount.content == .tvShows, !(await classificationIsCurrent(mount)) {
-            return MediaPage(items: [], startIndex: request.startIndex, totalCount: 0)
-        }
+        let trusted = await trustsTitleMetadata(mount)
         let rows: [MediaItem]
         let count: Int
         switch mount.content {
@@ -290,7 +305,10 @@ public final class GuangyaProvider: MediaProvider, MediaFileBrowsing, MediaSortF
         }
         try checkCurrent(mount)
         let total = rows.isEmpty ? count : max(count, request.startIndex + rows.count)
-        return MediaPage(items: rows.map { project($0, mount: mount) }, startIndex: request.startIndex, totalCount: total)
+        return MediaPage(
+            items: rows.map { project($0, mount: mount, trusted: trusted) },
+            startIndex: request.startIndex, totalCount: total
+        )
     }
 
     public func playbackInfo(for itemID: String) async throws -> PlaybackRequest {
@@ -402,8 +420,10 @@ public final class GuangyaProvider: MediaProvider, MediaFileBrowsing, MediaSortF
         return nil
     }
 
-    private func project(_ item: MediaItem, mount: GuangyaLibraryMount) -> MediaItem {
-        var copy = (correctedTitle(item, mount: mount) ?? item).taggingSource(accountID)
+    private func project(_ item: MediaItem, mount: GuangyaLibraryMount, trusted: Bool = true) -> MediaItem {
+        let display = trusted ? correctedTitle(item, mount: mount) ?? item
+            : GuangyaMetadataPresentation.withholdingUnverifiedDetails(item)
+        var copy = display.taggingSource(accountID)
         copy.id = projectedID(item.id, mount: mount)
         copy.libraryID = mount.library(accountID: accountID).id
         copy.seriesID = item.seriesID.map { projectedID($0, mount: mount) }
@@ -413,6 +433,11 @@ public final class GuangyaProvider: MediaProvider, MediaFileBrowsing, MediaSortF
 
     private func classificationIsCurrent(_ mount: GuangyaLibraryMount) async -> Bool {
         await catalogCoordinator?.hasCurrentClassification(accountKey: mount.catalogKey(accountID: accountID)) == true
+    }
+
+    private func trustsTitleMetadata(_ mount: GuangyaLibraryMount) async -> Bool {
+        guard mount.content == .tvShows else { return true }
+        return await classificationIsCurrent(mount)
     }
 
     private func correctedTitle(_ item: MediaItem, mount: GuangyaLibraryMount) -> MediaItem? {
@@ -519,7 +544,8 @@ public final class GuangyaProvider: MediaProvider, MediaFileBrowsing, MediaSortF
             credentialRevision: revision,
             libraryConfiguration: mount.configuration,
             scheduleScan: scheduleScan,
-            listDirectory: { try await directory.list($0) }
+            listDirectory: { try await directory.list($0) },
+            mountedSeriesContext: mount.mountedSeriesRoot
         )
         try checkCurrent(mount)
         return reader

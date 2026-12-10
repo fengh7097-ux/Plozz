@@ -4,6 +4,23 @@ import XCTest
 @testable import ProviderGuangya
 
 final class GuangyaMetadataTests: XCTestCase {
+    func testUnverifiedMetadataPreservesPlayableIdentityDuringPartialMigration() {
+        let item = MediaItem(
+            id: "f:Season/episode.mkv", title: "S1·E01", kind: .episode,
+            overview: "Unverified synopsis", seasonNumber: 1, episodeNumber: 1,
+            posterURL: URL(string: "https://example.test/old-poster.jpg"),
+            providerIDs: ["SeriesTmdb": "123"], sourceAccountID: "account-a"
+        )
+        let projected = GuangyaMetadataPresentation.withholdingUnverifiedDetails(item)
+        XCTAssertEqual(projected.id, item.id)
+        XCTAssertEqual(projected.sourceAccountID, item.sourceAccountID)
+        XCTAssertTrue(projected.locallyValidatedPlayableSource)
+        XCTAssertFalse(projected.allowsTitleBasedMetadataMatching)
+        XCTAssertTrue(projected.providerIDs.isEmpty)
+        XCTAssertNil(projected.posterURL)
+        XCTAssertNil(projected.overview)
+    }
+
     func testManualMatchesSurviveNewStoreAndAreScopedToCatalogItem() throws {
         let suite = "GuangyaMetadataTests.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -18,6 +35,8 @@ final class GuangyaMetadataTests: XCTestCase {
         XCTAssertEqual(corrected.id, old.id)
         XCTAssertEqual(corrected.title, "Correct show")
         XCTAssertEqual(corrected.providerID(.tmdb), "42")
+        XCTAssertEqual(reopened.itemIDs(matching: LibrarySearchQuery("Correct show"), catalogKey: "source-a"), [old.id])
+        XCTAssertTrue(reopened.itemIDs(matching: LibrarySearchQuery("Correct show"), catalogKey: "source-b").isEmpty)
         XCTAssertNil(reopened.match(catalogKey: "source-b", itemID: old.id))
         XCTAssertNil(reopened.match(catalogKey: "source-a", itemID: "series:other"))
     }

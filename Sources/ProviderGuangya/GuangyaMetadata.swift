@@ -8,18 +8,41 @@ import ProviderShare
 /// constant when a scan refreshes inventory or automatic enrichment results.
 struct GuangyaManualMetadataStore {
     var defaults: UserDefaults = .standard
+    private static let lock = NSLock()
 
     func match(catalogKey: String, itemID: String) -> MediaItem? {
-        guard let data = defaults.data(forKey: key(catalogKey, itemID)) else { return nil }
+        guard let data = matches(catalogKey)[itemID] ?? defaults.data(forKey: legacyKey(catalogKey, itemID)) else {
+            return nil
+        }
         return try? JSONDecoder().decode(MediaItem.self, from: data)
+    }
+
+    func itemIDs(matching query: LibrarySearchQuery, catalogKey: String) -> [String] {
+        matches(catalogKey).compactMap { id, data in
+            guard let item = try? JSONDecoder().decode(MediaItem.self, from: data),
+                  query.matchesWholeDisplayTitle(item) else { return nil }
+            return id
+        }.sorted()
     }
 
     func save(_ match: MediaItem, catalogKey: String, itemID: String) throws {
         let data = try JSONEncoder().encode(match)
-        defaults.set(data, forKey: key(catalogKey, itemID))
+        Self.lock.withLock {
+            var records = matches(catalogKey)
+            records[itemID] = data
+            defaults.set(records, forKey: scopedKey(catalogKey))
+        }
     }
 
-    private func key(_ catalogKey: String, _ itemID: String) -> String {
+    private func matches(_ catalogKey: String) -> [String: Data] {
+        defaults.dictionary(forKey: scopedKey(catalogKey)) as? [String: Data] ?? [:]
+    }
+
+    private func scopedKey(_ catalogKey: String) -> String {
+        "guangya.manualTMDbByCatalog." + catalogKey
+    }
+
+    private func legacyKey(_ catalogKey: String, _ itemID: String) -> String {
         let digest = SHA256.hash(data: Data([catalogKey, itemID].joined(separator: "\0").utf8))
         return "guangya.manualTMDb." + digest.map { String(format: "%02x", $0) }.joined()
     }
@@ -28,6 +51,25 @@ struct GuangyaManualMetadataStore {
 enum GuangyaMetadataPresentation {
     static func applying(_ match: MediaItem, to item: MediaItem) -> MediaItem {
         guard match.kind == item.kind, match.providerID(.tmdb) != nil else { return item }
+        var copy = replacingDetails(of: item, from: match)
+        let attribution = match.metadataProvenance[.title] ?? MetadataAttribution(source: .tmdb)
+        if match.overview != nil { copy.metadataProvenance[.overview] = attribution }
+        if match.posterURL != nil { copy.metadataProvenance[.posterURL] = attribution }
+        if match.backdropURL != nil { copy.metadataProvenance[.backdropURL] = attribution }
+        for key in match.providerIDs.keys {
+            copy.metadataProvenance[.providerID(key)] = attribution
+        }
+        return copy
+    }
+
+    static func withholdingUnverifiedDetails(_ item: MediaItem) -> MediaItem {
+        let local = MediaItem(id: item.id, title: item.title, kind: item.kind, productionYear: item.productionYear)
+        var copy = replacingDetails(of: item, from: local)
+        copy.allowsTitleBasedMetadataMatching = false
+        return copy
+    }
+
+    private static func replacingDetails(of item: MediaItem, from match: MediaItem) -> MediaItem {
         var copy = item
         copy.title = match.title
         copy.originalTitle = match.originalTitle
@@ -36,6 +78,8 @@ enum GuangyaMetadataPresentation {
         copy.productionYear = match.productionYear
         copy.releaseDate = match.releaseDate
         copy.posterURL = match.posterURL
+        copy.seriesPosterURL = match.seriesPosterURL
+        copy.seriesSynopsis = match.seriesSynopsis
         copy.backdropURL = match.backdropURL
         copy.heroBackdropURL = match.heroBackdropURL
         copy.logoURL = match.logoURL
@@ -55,13 +99,6 @@ enum GuangyaMetadataPresentation {
         copy.catalogEpisodeCount = match.catalogEpisodeCount
         copy.providerIDs = match.providerIDs
         copy.metadataProvenance = match.metadataProvenance
-        let attribution = match.metadataProvenance[.title] ?? MetadataAttribution(source: .tmdb)
-        if match.overview != nil { copy.metadataProvenance[.overview] = attribution }
-        if match.posterURL != nil { copy.metadataProvenance[.posterURL] = attribution }
-        if match.backdropURL != nil { copy.metadataProvenance[.backdropURL] = attribution }
-        for key in match.providerIDs.keys {
-            copy.metadataProvenance[.providerID(key)] = attribution
-        }
         return copy
     }
 

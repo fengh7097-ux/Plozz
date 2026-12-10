@@ -681,7 +681,8 @@ public actor ShareCatalogCoordinator: ShareCatalogCoordinating {
         credentialRevision: CredentialRevision,
         libraryConfiguration: MediaShareLibraryConfiguration,
         scheduleScan: Bool,
-        listDirectory: @escaping @Sendable (String) async throws -> [RemoteFileEntry]
+        listDirectory: @escaping @Sendable (String) async throws -> [RemoteFileEntry],
+        mountedSeriesContext: String? = nil
     ) async -> any ShareCatalogReading {
         await store(
             accountKey: accountKey,
@@ -690,7 +691,8 @@ public actor ShareCatalogCoordinator: ShareCatalogCoordinating {
             libraryConfiguration: libraryConfiguration,
             scheduleScan: scheduleScan,
             sessionFactory: nil,
-            listDirectory: listDirectory
+            listDirectory: listDirectory,
+            mountedSeriesContext: mountedSeriesContext
         )
     }
 
@@ -719,10 +721,11 @@ public actor ShareCatalogCoordinator: ShareCatalogCoordinating {
         libraryConfiguration: MediaShareLibraryConfiguration? = nil,
         scheduleScan: Bool = true,
         sessionFactory: ShareTransportSessionFactory?,
-        listDirectory: (@Sendable (String) async throws -> [RemoteFileEntry])? = nil
+        listDirectory: (@Sendable (String) async throws -> [RemoteFileEntry])? = nil,
+        mountedSeriesContext: String? = nil
     ) async -> ShareCatalogStore {
         let mountedSeriesRoot = listDirectory != nil && libraryConfiguration?.contentType == .tvShows
-            ? libraryConfiguration?.name : nil
+            ? (mountedSeriesContext ?? libraryConfiguration?.name) : nil
         while true {
             if let invalidationTask = runtimes[accountKey]?.invalidationTask {
                 await invalidationTask.value
@@ -732,6 +735,7 @@ public actor ShareCatalogCoordinator: ShareCatalogCoordinating {
                 let created = ShareCatalogRuntime(
                     store: ShareCatalogStore(
                         accountKey: accountKey,
+                        keepsMountedSeriesGrouping: mountedSeriesRoot != nil,
                         metadataConfig: metadataConfig
                     ),
                     pacer: scanPacer,

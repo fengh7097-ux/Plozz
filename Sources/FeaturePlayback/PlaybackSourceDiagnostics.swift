@@ -6,7 +6,7 @@ import Foundation
 public enum PlaybackSourceDiagnostics {
     private static var last: (startedAt: TimeInterval, report: String)?
 
-    /// The latest playback attempt captured before its engine was torn down.
+    /// The latest playback report captured before its engine was torn down.
     public static func lastReport() -> String? { last?.report }
 
     static func preserve(_ report: String, startedAt: TimeInterval) {
@@ -14,9 +14,15 @@ public enum PlaybackSourceDiagnostics {
         last = (startedAt, report)
     }
 
-    static func report(
+    static func export(current: String, previousRangeAttempt: String?) -> String {
+        let report = "format=plozz-playback-source-1\n" + current
+        guard let previousRangeAttempt else { return report }
+        return report + "\n\nprevious_range_attempt_begin\n" + previousRangeAttempt + "\nprevious_range_attempt_end"
+    }
+
+    static func attemptReport(
         provider: ProviderKind, engineKind: PlaybackEngineKind, phase: String,
-        engine: any VideoEngine
+        engine: any VideoEngine, rangeHistory: String?
     ) -> String {
         let telemetry = engine.liveTelemetry
         let statistics = telemetry?.statistics
@@ -27,7 +33,6 @@ public enum PlaybackSourceDiagnostics {
             return String(format: "%.3f", locale: Locale(identifier: "en_US_POSIX"), value)
         }
         var lines = [
-            "format=plozz-playback-source-1",
             "provider=\(provider.rawValue) engine=\(engineKind.rawValue) route=\(engine.diagnosticRoute?.rawValue ?? "unknown") phase=\(phase)",
             "pipeline position_s=\(decimal(engine.currentTime)) buffered_position_s=\(decimal(engine.bufferedPosition))"
                 + " engine_ahead_s=\(decimal(telemetry?.bufferedSecondsAhead))"
@@ -47,7 +52,7 @@ public enum PlaybackSourceDiagnostics {
         } else {
             lines.append("range_window=unavailable")
         }
-        if let history = engine.sourceRangeDiagnosticReport { lines.append(history) }
+        if let rangeHistory { lines.append(rangeHistory) }
         return lines.joined(separator: "\n")
     }
 }

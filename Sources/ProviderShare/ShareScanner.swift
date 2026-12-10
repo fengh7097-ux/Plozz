@@ -1540,12 +1540,15 @@ actor ShareScanner {
                 : libraryConfiguration?.usesAnimeMetadata == true || isAnimePath(relPath)
             let library: CatalogLibrary = anime ? .anime : .tv
             let fallback = "S\(ep.season)·E\(String(format: "%02d", ep.episode))"
+            let key = mountedSeriesRoot == nil
+                ? ShareCatalogID.seriesKey(fromTitle: ep.series, providerTag: ep.providerTag)
+                : ShareCatalogID.mountedSeriesKey(fromTitle: ep.series, providerTag: ep.providerTag, premiereYear: ep.year)
             return CatalogAsset(
                 relPath: relPath, basename: name, size: entry.size ?? 0,
                 modifiedAt: entry.modifiedAt ?? .distantPast, kind: .episode, library: library,
                 title: ep.title ?? fallback, year: ep.year,
                 seriesTitle: ep.series,
-                seriesKey: ShareCatalogID.seriesKey(fromTitle: ep.series, providerTag: ep.providerTag),
+                seriesKey: key,
                 season: ep.season, episode: ep.episode,
                 movieKey: nil, movieTitleKey: nil,
                 explicitProviderIDs: ep.mountedIdentityPath.map(ShareMediaParser.embeddedProviderIDs) ?? explicitIDs,
@@ -1609,7 +1612,7 @@ actor ShareScanner {
             libraryConfiguration.usesAnimeMetadata ? "anime" : "standard",
         ]
         if let mountedSeriesRoot {
-            components += ["mounted-series-v1", mountedSeriesRoot]
+            components += ["mounted-series-v2", mountedSeriesRoot]
         }
         return components.joined(separator: ":")
     }

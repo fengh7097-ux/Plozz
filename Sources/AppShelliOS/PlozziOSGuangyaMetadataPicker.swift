@@ -3,8 +3,21 @@ import CoreModels
 import ProviderGuangya
 import SwiftUI
 
+enum PlozziOSGuangyaMetadataCopy {
+    static func title(locale: Locale) -> LocalizedStringResource {
+        usesSimplifiedChinese(locale) ? "重新匹配" : "Match TMDB"
+    }
+
+    static func usesSimplifiedChinese(_ locale: Locale) -> Bool {
+        locale.language.languageCode?.identifier == "zh"
+            && locale.language.script?.identifier != "Hant"
+            && !["TW", "HK", "MO"].contains(locale.region?.identifier ?? "")
+    }
+}
+
 struct PlozziOSGuangyaMetadataPicker: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.locale) private var locale
     @State private var query: String
     @State private var searchesByID = false
     @State private var request: SearchRequest?
@@ -41,20 +54,30 @@ struct PlozziOSGuangyaMetadataPicker: View {
         NavigationStack {
             List {
                 Section {
-                    Picker("Search", selection: $searchesByID) {
-                        Text("Title").tag(false)
+                    Picker(selection: $searchesByID) {
+                        Text(copy("Title", "片名")).tag(false)
                         Text("TMDB ID").tag(true)
+                    } label: {
+                        Text(copy("Search", "搜索"))
                     }
                     .pickerStyle(.segmented)
                     HStack {
-                        TextField(searchesByID ? "TMDB ID" : "Title", text: $query)
-                            .keyboardType(searchesByID ? .numberPad : .default)
-                            .submitLabel(.search)
-                            .onSubmit(beginSearch)
-                        Button("Search", systemImage: "magnifyingglass", action: beginSearch)
-                            .labelStyle(.iconOnly)
-                            .buttonStyle(.borderless)
-                            .disabled(query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        TextField(text: $query) {
+                            Text(searchesByID ? "TMDB ID" : copy("Title", "片名"))
+                        }
+                        .keyboardType(searchesByID ? .numberPad : .default)
+                        .submitLabel(.search)
+                        .onSubmit(beginSearch)
+                        Button(action: beginSearch) {
+                            Label {
+                                Text(copy("Search", "搜索"))
+                            } icon: {
+                                Image(systemName: "magnifyingglass")
+                            }
+                        }
+                        .labelStyle(.iconOnly)
+                        .buttonStyle(.borderless)
+                        .disabled(query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
                 }
                 if let error {
@@ -62,7 +85,8 @@ struct PlozziOSGuangyaMetadataPicker: View {
                 }
                 if let results {
                     if results.isEmpty {
-                        ContentUnavailableView("No matching titles", systemImage: "magnifyingglass")
+                        Text(copy("No matching titles", "没有找到匹配的影片或剧集"))
+                            .foregroundStyle(.secondary)
                     } else {
                         ForEach(results) { item in
                             Button { selected = item } label: {
@@ -89,21 +113,29 @@ struct PlozziOSGuangyaMetadataPicker: View {
                         }
                     }
                 } else if request != nil && error == nil {
-                    ProgressView("Loading")
+                    ProgressView { Text(copy("Loading", "正在搜索")) }
                 }
             }
             .disabled(applying != nil)
-            .navigationTitle("Match TMDB")
+            .navigationTitle(Text(PlozziOSGuangyaMetadataCopy.title(locale: locale)))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Close", systemImage: "xmark") { dismiss() }
+                    Button { dismiss() } label: {
+                        Label {
+                            Text(copy("Close", "关闭"))
+                        } icon: {
+                            Image(systemName: "xmark")
+                        }
+                    }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     if applying != nil {
-                        ProgressView().accessibilityLabel("Loading")
+                        ProgressView().accessibilityLabel(Text(copy("Loading", "正在保存")))
                     } else {
-                        Button("Apply") { applying = selected }
+                        Button { applying = selected } label: {
+                            Text(copy("Apply", "确认匹配"))
+                        }
                             .disabled(selected == nil)
                     }
                 }
@@ -125,8 +157,8 @@ struct PlozziOSGuangyaMetadataPicker: View {
             } catch {
                 guard !Task.isCancelled, isCurrent() else { return }
                 self.error = (error as? AppError) == .conflict
-                    ? "Wait for the library scan to finish, then try again."
-                    : "Couldn’t load TMDB matches."
+                    ? copy("Wait for the library scan to finish, then try again.", "请等待资料库扫描完成后重试。")
+                    : copy("Couldn’t load TMDB matches.", "无法获取 TMDB 搜索结果。")
             }
         }
         .task(id: applying?.id) {
@@ -140,10 +172,14 @@ struct PlozziOSGuangyaMetadataPicker: View {
                 guard !Task.isCancelled, isCurrent() else { return }
                 self.applying = nil
                 self.error = (error as? AppError) == .conflict
-                    ? "Wait for the library scan to finish, then try again."
-                    : "Couldn’t save the TMDB match."
+                    ? copy("Wait for the library scan to finish, then try again.", "请等待资料库扫描完成后重试。")
+                    : copy("Couldn’t save the TMDB match.", "无法保存 TMDB 匹配。")
             }
         }
+    }
+
+    private func copy(_ standard: LocalizedStringResource, _ simplifiedChinese: LocalizedStringResource) -> LocalizedStringResource {
+        PlozziOSGuangyaMetadataCopy.usesSimplifiedChinese(locale) ? simplifiedChinese : standard
     }
 
     private func beginSearch() {

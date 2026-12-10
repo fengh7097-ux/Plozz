@@ -1383,6 +1383,38 @@ final class StreamingPlaybackTests: XCTestCase {
         await model.stop()
     }
 
+    #if os(iOS)
+    func testPlaybackSourceReportRetainsRangeHistoryAcrossMediaServicesReset() async {
+        let provider = QualityPlaybackProvider()
+        let first = QualityEngine()
+        let replacement = QualityEngine()
+        let firstRange = "range_finished range=0..<1048576 status=206"
+        let currentRange = "range_finished range=1048576..<2097152 status=206"
+        first.sourceRangeDiagnosticReport = firstRange
+        replacement.sourceRangeDiagnosticReport = currentRange
+        var creations = 0
+        let model = PlayerViewModel(
+            provider: provider, itemID: "movie",
+            engineFactory: .init(makeNative: { _ in
+                creations += 1
+                return creations == 1 ? first : replacement
+            })
+        )
+        await model.load()
+        first.streamingFailure = .init(kind: .mediaServicesReset, domain: .avFoundation, code: -11819)
+        first.onFailure?(.invalidResponse)
+        await wait { replacement.positions.count == 1 && model.phase == .ready }
+
+        XCTAssertNil(first.sourceRangeDiagnosticReport)
+        let activeReport = model.playbackSourceDiagnosticReport()
+        XCTAssertTrue(activeReport.contains("\(currentRange)\n\nprevious_range_attempt_begin"))
+        XCTAssertTrue(activeReport.contains("\(firstRange)\nprevious_range_attempt_end"))
+
+        await model.stop()
+        XCTAssertEqual(model.playbackSourceDiagnosticReport(), activeReport)
+    }
+    #endif
+
     func testStopDuringMediaServicesDrainCannotRecreatePlayback() async {
         let (model, first, provider) = make()
         await model.load()
@@ -2360,6 +2392,9 @@ private final class QualityEngine: VideoEngine {
     var drainGate: QualityDecisionGate?
     var streamingFailure: StreamingPlaybackFailure?
     var liveTelemetry: EngineLiveTelemetry?
+    #if os(iOS)
+    var sourceRangeDiagnosticReport: String?
+    #endif
     var streamingOutputDynamicRange: SourceDynamicRange?
     var streamingOutputVideoCodec: DirectPlayVideoCodec?
     let displayName = "Quality fixture"
@@ -2414,6 +2449,9 @@ private final class QualityEngine: VideoEngine {
     func setPlaybackSpeed(_ rate: Double) { playbackSpeed = rate }
     func stop() {
         status = .idle
+        #if os(iOS)
+        sourceRangeDiagnosticReport = nil
+        #endif
         currentTime = 0
         isPaused = true
         nowPlayingPlayer?.replaceCurrentItem(with: nil)

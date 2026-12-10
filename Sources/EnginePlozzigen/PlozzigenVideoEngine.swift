@@ -985,6 +985,11 @@ public final class PlozzigenVideoEngine: VideoEngine, LiveChannelEngine {
                     options.sourceDiskReadAheadRetentionID = request.sourceDiskReadAheadRetentionID(
                         profileID: sourceCacheProfileID
                     )
+                    if case .authenticatedHTTP(let locator) = source, locator.provider == .guangya,
+                       let host = url.host?.lowercased(),
+                       host.hasSuffix(".guangyacdn.com") || host.hasSuffix(".guangyapan.com") {
+                        options.adaptsSourceDiskReadAheadTransport = true
+                    }
                     // Loopback AVPlayer still needs a working set of its remuxed segments.
                     // Independent forward filling is done on the original source bytes.
                     options.forwardBufferSegments = 4

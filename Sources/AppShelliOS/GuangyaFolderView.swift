@@ -1,5 +1,6 @@
 #if os(iOS)
 import CoreModels
+import CoreNetworking
 import CoreUI
 import FeatureHomeCore
 import Foundation
@@ -84,11 +85,13 @@ struct GuangyaFolderView: View {
     @State private var hasMore = false
     @State private var errorText: String?
     @State private var playback: PlozziOSPlaybackRequest?
+    @State private var throughputItem: MediaItem?
     @State private var foldersToMount: [GuangyaFolderSelection.Folder] = []
     @State private var showsLibraryTypes = false
     @State private var mountToRemove: GuangyaLibraryMount?
     @State private var showsRemoval = false
     @State private var libraryError: String?
+    @Environment(\.locale) private var locale
 
     init(
         appModel: PlozziOSAppModel, provider: GuangyaProvider, route: PlozziOSLibraryRoute, title: String,
@@ -167,11 +170,24 @@ struct GuangyaFolderView: View {
         .onChange(of: sourceIsCurrent) { _, current in
             if !current {
                 playback = nil
+                throughputItem = nil
                 selection.clear()
                 items = []
                 page = 0
                 hasMore = false
                 isLoading = true
+            }
+        }
+        .plozzSheet(item: $throughputItem) { item in
+            GuangyaThroughputView(title: item.title) {
+                guard mayPlay else { throw CancellationError() }
+                let playback = try await provider.playbackInfo(for: item.id)
+                guard mayPlay, case .authenticatedHTTP(let locator) = playback.playbackSource else {
+                    throw CancellationError()
+                }
+                let resource = try await appModel.authenticatedHTTPResolver.resolveForPlayback(locator)
+                guard mayPlay else { throw CancellationError() }
+                return try await HTTPRangeThroughputProbe.compare(resource)
             }
         }
         .plozziOSPlayerCover(item: $playback, orientation: appModel.settings.playback.settings.orientation,
@@ -305,6 +321,16 @@ struct GuangyaFolderView: View {
                 Label { Text(verbatim: item.title) } icon: { Image(systemName: "play.rectangle") }
             }
             .settingsActionRow()
+            .contextMenu {
+                Button {
+                    guard mayPlay, playback == nil else { return }
+                    throughputItem = item
+                } label: {
+                    Label {
+                        Text(verbatim: locale.language.languageCode?.identifier == "zh" ? "测试原文件下载" : "Test Original Download")
+                    } icon: { Image(systemName: "speedometer") }
+                }
+            }
         } else {
             Label { Text(verbatim: item.title) } icon: { Image(systemName: "play.rectangle") }
                 .settingsPreviewRow()
